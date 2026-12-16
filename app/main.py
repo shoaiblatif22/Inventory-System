@@ -4,15 +4,17 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, status
 
-from app.products import (
+from app.modules.catalogue.service import Product
+from app.modules.stock.service import (
     DuplicateSKUError,
     InsufficientStockError,
-    Product,
     ProductRepository,
     StockAdjustment,
 )
+from app.platform.health import router as health_router
 
 app = FastAPI(title="Inventory System")
+app.include_router(health_router)
 _product_repository = ProductRepository()
 
 
@@ -21,11 +23,6 @@ def get_product_repository() -> ProductRepository:
 
 
 Repository = Annotated[ProductRepository, Depends(get_product_repository)]
-
-
-@app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
 
 
 @app.post("/products", status_code=status.HTTP_201_CREATED)

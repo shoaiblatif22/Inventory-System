@@ -6,18 +6,75 @@ build-backend = "hatchling.build"
 name = "inventory-system"
 version = "0.1.0"
 description = "Inventory management SaaS for SMEs"
-requires-python = ">=3.11"
-dependencies = ["fastapi>=0.115", "pydantic>=2.8"]
+requires-python = ">=3.12"
+classifiers = ["Programming Language :: Python :: 3.13"]
+dependencies = ["fastapi>=0.115", "pydantic>=2.8,<3", "sqlalchemy>=2,<3", "uvicorn>=0.30"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.6"]
+dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.6", "mypy>=1.13", "import-linter>=2.3,<3"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["app"]
+packages = ["app", "worker"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py311"
+target-version = "py313"
+
+[tool.mypy]
+python_version = "3.13"
+files = ["app", "worker"]
+strict = true
+
+[tool.importlinter]
+root_packages = ["app", "worker"]
+
+[[tool.importlinter.contracts]]
+name = "Catalogue is accessible only through its service API"
+type = "protected"
+protected_modules = ["app.modules.catalogue"]
+allowed_importers = ["app.modules.catalogue", "app.modules.catalogue.**"]
+ignore_imports = ["** -> app.modules.catalogue.service"]
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+name = "Stock is accessible only through its service API"
+type = "protected"
+protected_modules = ["app.modules.stock"]
+allowed_importers = ["app.modules.stock", "app.modules.stock.**"]
+ignore_imports = ["** -> app.modules.stock.service"]
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+name = "Till is accessible only through its service API"
+type = "protected"
+protected_modules = ["app.modules.till"]
+allowed_importers = ["app.modules.till", "app.modules.till.**"]
+ignore_imports = ["** -> app.modules.till.service"]
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+name = "Stocktake is accessible only through its service API"
+type = "protected"
+protected_modules = ["app.modules.stocktake"]
+allowed_importers = ["app.modules.stocktake", "app.modules.stocktake.**"]
+ignore_imports = ["** -> app.modules.stocktake.service"]
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+name = "Manual entry is accessible only through its service API"
+type = "protected"
+protected_modules = ["app.modules.manual_entry"]
+allowed_importers = ["app.modules.manual_entry", "app.modules.manual_entry.**"]
+ignore_imports = ["** -> app.modules.manual_entry.service"]
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+name = "Integrations is accessible only through its service API"
+type = "protected"
+protected_modules = ["app.modules.integrations"]
+allowed_importers = ["app.modules.integrations", "app.modules.integrations.**"]
+ignore_imports = ["** -> app.modules.integrations.service"]
+unmatched_ignore_imports_alerting = "none"
