@@ -16,7 +16,10 @@ jobs:
   pipeline:
     uses: shoaiblatif22/Toolkit/.github/workflows/ci-cd.yml@main
     with:
+      # build
       lint-command: ruff check . && mypy && lint-imports
+      build-command: python -m pip wheel --no-deps --wheel-dir dist .
+      # test
       postgres-image: public.ecr.aws/docker/library/postgres:18  # Docker Hub pulls fail on runners
       postgres-db: inventory
       postgres-password: local-postgres
@@ -27,3 +30,9 @@ jobs:
         pytest tests/unit -q
         for f in docker/postgres/*.sql; do PGPASSWORD=local-postgres psql -h localhost -U postgres -d inventory -v ON_ERROR_STOP=1 -f "$f"; done
         pytest tests/integration -q
+      # docker-build and docker-push
+      docker-context: .
+      dockerfile: Dockerfile
+      registry: ghcr.io
+      image-name: shoaiblatif22/inventory-system
+      push-environment: registry   # needs required reviewers: the push waits for approval
