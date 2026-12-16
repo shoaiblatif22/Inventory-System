@@ -49,7 +49,10 @@ root_packages = ["app", "worker"]
 name = "Catalogue is accessible only through its service API"
 type = "protected"
 protected_modules = ["app.modules.catalogue"]
-allowed_importers = ["app.modules.catalogue", "app.modules.catalogue.**"]
+allowed_importers = [
+    "app.modules.catalogue", "app.modules.catalogue.**",
+    "app.__main__",  # wires repository -> service -> controller
+]
 ignore_imports = ["** -> app.modules.catalogue.service"]
 unmatched_ignore_imports_alerting = "none"
 
@@ -67,5 +70,5 @@ unmatched_ignore_imports_alerting = "none"
 [[tool.importlinter.contracts]]
 name = "Calls go controller -> service -> repository"
 type = "layers"
-containers = ["app.modules.stock"]
+containers = ["app.modules.catalogue", "app.modules.stock"]
 layers = ["controller", "service", "repository"]

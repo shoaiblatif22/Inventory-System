@@ -8,6 +8,7 @@ from psycopg import sql
 from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 
+from app.platform.shop_session import _runtime_engine
 from tests.integration.database import connect, required_url, upgrade_head
 
 
@@ -47,6 +48,23 @@ def shop(migrated_db):
     with connect(migrated_db) as conn:
         conn.execute("INSERT INTO organisations (id, name) VALUES (%s, 'Shop')", (shop_id,))
     return shop_id
+
+
+@pytest.fixture
+def shop_api(migrated_db, monkeypatch):
+    """Two shops and the API pointed at the database as the inventory_api login."""
+    shops = (uuid4(), uuid4())
+    with connect(migrated_db) as conn:
+        for shop_id in shops:
+            conn.execute("INSERT INTO organisations (id, name) VALUES (%s, 'Shop')", (shop_id,))
+    url = migrated_db.set(username="inventory_api", password="local-app")
+    rendered = url.render_as_string(hide_password=False)
+    monkeypatch.setenv("DATABASE_URL", rendered)
+    monkeypatch.setenv("APP_ENV", "development")
+    try:
+        yield shops
+    finally:
+        _runtime_engine(rendered).dispose()
 
 
 @pytest.fixture
