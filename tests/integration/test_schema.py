@@ -1,6 +1,8 @@
 """The 63 design checks against a disposable PostgreSQL 18 database at Alembic head."""
 
 import os
+import subprocess
+import sys
 from pathlib import Path
 from uuid import uuid4
 
@@ -34,6 +36,8 @@ def config():
 def cluster():
     url = os.environ.get("SCHEMA_TEST_DATABASE_URL")
     if not url:
+        if os.environ.get("SCHEMA_TEST_REQUIRED") == "1":
+            pytest.fail("SCHEMA_TEST_DATABASE_URL is required by the Compose smoke suite")
         pytest.skip("Run via Compose smoke or set SCHEMA_TEST_DATABASE_URL for PostgreSQL 18")
     return make_url(url)
 
@@ -58,9 +62,17 @@ def empty_db(cluster, monkeypatch):
             admin.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(name)))
 
 
+def upgrade_head():
+    result = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        cwd=ROOT, check=False, capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 @pytest.fixture
 def migrated_db(empty_db):
-    command.upgrade(config(), "head")
+    upgrade_head()
     return empty_db
 
 
@@ -156,8 +168,23 @@ def test_second_upgrade_leaves_catalog_and_data_unchanged(shops):
 
     before = snapshot()
     conn.commit()
-    command.upgrade(config(), "head")
+    upgrade_head()
     assert snapshot() == before
+
+
+def test_head_upgrades_empty_legacy_catalogue(empty_db):
+    command.upgrade(config(), "0001_inventory")
+    with connect(empty_db) as conn:
+        assert one(conn, "SELECT count(*) FROM inventory.products") == 0
+
+    upgrade_head()
+
+    with connect(empty_db) as conn:
+        assert one(conn, "SELECT to_regnamespace('inventory')") is None
+        assert one(conn, "SELECT count(*) FROM public.products") == 0
+        assert one(conn, "SELECT version_num FROM alembic_version") == (
+            ScriptDirectory.from_config(config()).get_current_head()
+        )
 
 
 def test_v2_refuses_to_drop_populated_legacy_catalogue(empty_db):

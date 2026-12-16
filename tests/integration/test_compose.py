@@ -105,9 +105,9 @@ def test_compose_starts_healthy_services_and_runs_tests():
         )
         assert revision == expected_head
 
-        for service, login, role in (
-            ("api", "inventory_api", "inventory_app"),
-            ("worker", "inventory_worker_login", "inventory_worker"),
+        for service, login, role, other_role in (
+            ("api", "inventory_api", "inventory_app", "inventory_worker"),
+            ("worker", "inventory_worker_login", "inventory_worker", "inventory_app"),
         ):
             result = compose(
                 "exec", "-T", service, "python", "-c",
@@ -117,11 +117,12 @@ def test_compose_starts_healthy_services_and_runs_tests():
                 "FROM public.products'); "
                 "row = connection.exec_driver_sql(\"SELECT current_user, "
                 f"pg_has_role(current_user, '{role}', 'USAGE'), "
+                f"pg_has_role(current_user, '{other_role}', 'MEMBER'), "
                 "has_table_privilege(current_user, 'public.products', 'INSERT'), "
                 "row_security_active('public.products')\").one(); "
                 "print(json.dumps(list(row)))",
             )
-            assert json.loads(result) == [login, True, True, True]
+            assert json.loads(result) == [login, True, False, True, True]
 
         # Roles live on the cluster, so bootstrapping via another database must preserve them.
         roles_query = (
@@ -139,6 +140,7 @@ def test_compose_starts_healthy_services_and_runs_tests():
         # The existing CI integration job reaches the PostgreSQL tests through this runner.
         print(compose(
             "run", "--rm", "--no-deps",
+            "-e", "SCHEMA_TEST_REQUIRED=1",
             "-e", "SCHEMA_TEST_DATABASE_URL=postgresql+psycopg://postgres:local-postgres"
             "@postgres/inventory",
             "api", "pytest", "-q", "--ignore=tests/integration/test_compose.py", timeout=120,
