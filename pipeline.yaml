@@ -5,6 +5,8 @@ models:
   coding: openai:gpt-6.2-sol
   integration: openai:gpt-6.2-sol
   validation: openai:gpt-6.2-sol
+reasoning:
+  default: medium   # every agent; override per agent, e.g. validation: high
 commands:
   setup: pip install -e ".[dev]"
   unit_tests: pytest tests/unit -q
