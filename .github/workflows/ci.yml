@@ -8,6 +8,19 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: local-postgres
+          POSTGRES_DB: inventory
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s
+          --health-retries 30
+    env:
+      SCHEMA_TEST_REQUIRED: "1"
+      SCHEMA_TEST_DATABASE_URL: postgresql+psycopg://postgres:local-postgres@localhost:5432/inventory
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -18,5 +31,9 @@ jobs:
       - run: mypy
       - run: lint-imports
       - run: pytest tests/unit -q
-      - name: Integration tests (including clean Compose startup)
-        run: pytest tests/integration -q -rP
+      - name: Bootstrap database roles
+        env:
+          PGPASSWORD: local-postgres
+        run: for f in docker/postgres/*.sql; do psql -h localhost -U postgres -d inventory -v ON_ERROR_STOP=1 -f "$f"; done
+      - name: Integration tests
+        run: pytest tests/integration -q

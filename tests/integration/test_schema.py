@@ -48,8 +48,8 @@ def cluster():
     url = os.environ.get("SCHEMA_TEST_DATABASE_URL")
     if not url:
         if os.environ.get("SCHEMA_TEST_REQUIRED") == "1":
-            pytest.fail("SCHEMA_TEST_DATABASE_URL is required by the Compose smoke suite")
-        pytest.skip("Run via Compose smoke or set SCHEMA_TEST_DATABASE_URL for PostgreSQL 18")
+            pytest.fail("SCHEMA_TEST_DATABASE_URL is required (SCHEMA_TEST_REQUIRED=1)")
+        pytest.skip("Set SCHEMA_TEST_DATABASE_URL to a PostgreSQL 18 admin URL")
     return make_url(url)
 
 
