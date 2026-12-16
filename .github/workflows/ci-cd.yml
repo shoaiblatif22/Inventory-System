@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   pipeline:
-    uses: shoaiblatif22/Toolkit/.github/workflows/ci-cd.yml@feat/ci-rabbitmq
+    uses: shoaiblatif22/Toolkit/.github/workflows/ci-cd.yml@main
     with:
       # build
       lint-command: ruff check . && mypy && lint-imports
