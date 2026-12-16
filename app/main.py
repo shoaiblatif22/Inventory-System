@@ -1,10 +1,59 @@
 """Inventory System API."""
 
-from fastapi import FastAPI
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, HTTPException, status
+
+from app.products import (
+    DuplicateSKUError,
+    InsufficientStockError,
+    Product,
+    ProductRepository,
+    StockAdjustment,
+)
 
 app = FastAPI(title="Inventory System")
+_product_repository = ProductRepository()
+
+
+def get_product_repository() -> ProductRepository:
+    return _product_repository
+
+
+Repository = Annotated[ProductRepository, Depends(get_product_repository)]
 
 
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.post("/products", status_code=status.HTTP_201_CREATED)
+def create_product(product: Product, repository: Repository) -> Product:
+    try:
+        return repository.create(product)
+    except DuplicateSKUError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, "SKU already exists") from exc
+
+
+@app.get("/products")
+def list_products(repository: Repository) -> list[Product]:
+    return repository.list_all()
+
+
+@app.get("/products/{sku}")
+def get_product(sku: str, repository: Repository) -> Product:
+    try:
+        return repository.get(sku)
+    except KeyError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found") from exc
+
+
+@app.post("/products/{sku}/stock")
+def adjust_stock(sku: str, adjustment: StockAdjustment, repository: Repository) -> Product:
+    try:
+        return repository.adjust_stock(sku, adjustment.delta)
+    except KeyError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found") from exc
+    except InsufficientStockError as exc:
+        raise HTTPException(422, "Stock cannot be negative") from exc
