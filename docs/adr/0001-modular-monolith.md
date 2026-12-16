@@ -14,7 +14,7 @@ observability and deployment overhead before there is a clear benefit.
 
 Keep the features in separate Python packages in one application. The API and
 background worker can call a feature through `app.modules.<feature>.service`.
-Keep persistence, implementation and package initializers private. `app/main.py`
+Keep persistence, implementation and package initializers private. `app/__main__.py`
 composes the HTTP application; `app/platform` holds shared infrastructure.
 CI runs import-linter on the checkout. The unit-test suite also verifies that
 import-linter rejects deliberately broken imports in temporary copies.

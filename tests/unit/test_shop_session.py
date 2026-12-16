@@ -4,7 +4,7 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException, Request
 
-from app.main import app
+from app.__main__ import app
 from app.platform import shop_session
 
 

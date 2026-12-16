@@ -5,56 +5,57 @@ from app.modules.catalogue.service import NewProduct, Product, ProductChanges, V
 from app.modules.stock.service import (
     DuplicateSKUError,
     InsufficientStockError,
-    ProductRepository,
+    ProductService,
 )
+from tests.fakes import InMemoryProductStore
 
 
 @pytest.fixture
-def repository():
-    return ProductRepository()
+def service():
+    return ProductService(InMemoryProductStore())
 
 
-def test_create_and_get_product_with_default_quantity(repository):
+def test_create_and_get_product_with_default_quantity(service):
     product = Product(sku="ABC-1", name="Widget")
 
-    assert repository.create(product) == product
-    assert repository.get("ABC-1") == product
+    assert service.create(product) == product
+    assert service.get("ABC-1") == product
     assert product.quantity == 0
 
 
-def test_product_snapshot_cannot_write_quantity_outside_stock_service(repository):
-    snapshot = repository.create(Product(sku="ABC-1", name="Widget", quantity=5))
+def test_product_snapshot_cannot_write_quantity_outside_stock_service(service):
+    snapshot = service.create(Product(sku="ABC-1", name="Widget", quantity=5))
 
     with pytest.raises(ValidationError, match="Instance is frozen"):
         snapshot.quantity = 8
 
-    assert repository.get("ABC-1").quantity == 5
+    assert service.get("ABC-1").quantity == 5
 
 
-def test_duplicate_sku_does_not_replace_product(repository):
-    original = repository.create(Product(sku="ABC-1", name="Widget", quantity=5))
+def test_duplicate_sku_does_not_replace_product(service):
+    original = service.create(Product(sku="ABC-1", name="Widget", quantity=5))
 
     with pytest.raises(DuplicateSKUError):
-        repository.create(Product(sku="ABC-1", name="Replacement"))
+        service.create(Product(sku="ABC-1", name="Replacement"))
 
-    assert repository.get("ABC-1") == original
-
-
-def test_list_all_is_sorted_by_sku(repository):
-    assert repository.list_all() == []
-    last = repository.create(Product(sku="XYZ", name="Widget"))
-    first = repository.create(Product(sku="ABC-1", name="Widget"))
-
-    assert repository.list_all() == [first, last]
+    assert service.get("ABC-1") == original
 
 
-def test_unknown_sku_cannot_be_read_or_adjusted(repository):
+def test_list_all_is_sorted_by_sku(service):
+    assert service.list_all() == []
+    last = service.create(Product(sku="XYZ", name="Widget"))
+    first = service.create(Product(sku="ABC-1", name="Widget"))
+
+    assert service.list_all() == [first, last]
+
+
+def test_unknown_sku_cannot_be_read_or_adjusted(service):
     with pytest.raises(KeyError):
-        repository.get("XYZ")
+        service.get("XYZ")
     with pytest.raises(KeyError):
-        repository.adjust_stock("XYZ", 1)
+        service.adjust_stock("XYZ", 1)
 
-    assert repository.list_all() == []
+    assert service.list_all() == []
 
 
 def test_product_defaults_to_standard_vat_and_not_archived():
@@ -75,20 +76,20 @@ def test_new_product_rejects_invalid_price(price_pence):
         NewProduct(sku="ABC-1", name="Widget", price_pence=price_pence)
 
 
-def test_update_changes_only_given_fields(repository):
-    repository.create(Product(sku="ABC-1", name="Widget", quantity=5, price_pence=100))
+def test_update_changes_only_given_fields(service):
+    service.create(Product(sku="ABC-1", name="Widget", quantity=5, price_pence=100))
 
-    updated = repository.update("ABC-1", ProductChanges(price_pence=200, vat_rate=VatRate.ZERO))
+    updated = service.update("ABC-1", ProductChanges(price_pence=200, vat_rate=VatRate.ZERO))
 
     assert updated == Product(
         sku="ABC-1", name="Widget", quantity=5, price_pence=200, vat_rate=VatRate.ZERO,
     )
-    assert repository.get("ABC-1") == updated
+    assert service.get("ABC-1") == updated
 
 
-def test_update_unknown_sku_raises_key_error(repository):
+def test_update_unknown_sku_raises_key_error(service):
     with pytest.raises(KeyError):
-        repository.update("XYZ", ProductChanges(price_pence=1))
+        service.update("XYZ", ProductChanges(price_pence=1))
 
 
 def test_product_changes_rejects_unknown_fields():
@@ -96,22 +97,22 @@ def test_product_changes_rejects_unknown_fields():
         ProductChanges(quantity=3)
 
 
-def test_list_all_paginates_after_sorting(repository):
+def test_list_all_paginates_after_sorting(service):
     for sku in ("C", "A", "B"):
-        repository.create(Product(sku=sku, name="Widget"))
+        service.create(Product(sku=sku, name="Widget"))
 
-    page = repository.list_all(limit=1, offset=1)
+    page = service.list_all(limit=1, offset=1)
 
     assert [product.sku for product in page] == ["B"]
 
 
-def test_list_all_filters_by_sku_and_archived_status(repository):
-    repository.create(Product(sku="A", name="Widget"))
-    repository.create(Product(sku="B", name="Widget", archived=True))
+def test_list_all_filters_by_sku_and_archived_status(service):
+    service.create(Product(sku="A", name="Widget"))
+    service.create(Product(sku="B", name="Widget", archived=True))
 
-    assert [p.sku for p in repository.list_all(sku="A")] == ["A"]
-    assert [p.sku for p in repository.list_all(archived=True)] == ["B"]
-    assert [p.sku for p in repository.list_all(archived=False)] == ["A"]
+    assert [p.sku for p in service.list_all(sku="A")] == ["A"]
+    assert [p.sku for p in service.list_all(archived=True)] == ["B"]
+    assert [p.sku for p in service.list_all(archived=False)] == ["A"]
 
 
 def test_create_rejects_negative_quantity():
@@ -120,19 +121,19 @@ def test_create_rejects_negative_quantity():
 
 
 @pytest.mark.parametrize(("delta", "quantity"), [(2, 7), (-2, 3), (-5, 0), (0, 5)])
-def test_adjust_stock_returns_and_stores_updated_product(repository, delta, quantity):
-    repository.create(Product(sku="ABC-1", name="Widget", quantity=5))
+def test_adjust_stock_returns_and_stores_updated_product(service, delta, quantity):
+    service.create(Product(sku="ABC-1", name="Widget", quantity=5))
 
-    updated = repository.adjust_stock("ABC-1", delta)
+    updated = service.adjust_stock("ABC-1", delta)
 
     assert updated == Product(sku="ABC-1", name="Widget", quantity=quantity)
-    assert repository.get("ABC-1") == updated
+    assert service.get("ABC-1") == updated
 
 
-def test_adjust_stock_rejects_negative_result_without_mutating_product(repository):
-    original = repository.create(Product(sku="ABC-1", name="Widget", quantity=3))
+def test_adjust_stock_rejects_negative_result_without_mutating_product(service):
+    original = service.create(Product(sku="ABC-1", name="Widget", quantity=3))
 
     with pytest.raises(InsufficientStockError):
-        repository.adjust_stock("ABC-1", -4)
+        service.adjust_stock("ABC-1", -4)
 
-    assert repository.get("ABC-1") == original
+    assert service.get("ABC-1") == original

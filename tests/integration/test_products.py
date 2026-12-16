@@ -3,10 +3,11 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
-from app import main
-from app.main import app, get_product_repository
-from app.modules.stock.service import ProductRepository
+from app import __main__ as main
+from app.__main__ import app, product_service
+from app.modules.stock.service import ProductService
 from app.platform import shop_session
+from tests.fakes import InMemoryProductStore
 
 
 def product_payload(sku="ABC-1", **overrides):
@@ -22,19 +23,19 @@ def product_body(sku="ABC-1", **overrides):
 
 @pytest.fixture
 def client(monkeypatch):
-    repository = ProductRepository()
-    monkeypatch.setitem(app.dependency_overrides, get_product_repository, lambda: repository)
+    service = ProductService(InMemoryProductStore())
+    monkeypatch.setitem(app.dependency_overrides, product_service, lambda: service)
     monkeypatch.setitem(app.dependency_overrides, shop_session.shop_transaction, lambda: MagicMock())
     with TestClient(app) as client:
         yield client
 
 
 def test_product_lifecycle_uses_shared_repository_without_dependency_override(monkeypatch):
-    repository = ProductRepository()
+    store = InMemoryProductStore()
     engine = MagicMock()
     monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://inventory_api@postgres/inventory")
     monkeypatch.setattr(shop_session, "_runtime_engine", lambda url: engine)
-    monkeypatch.setattr(main, "PostgresProductRepository", lambda connection: repository)
+    monkeypatch.setattr(main, "ProductRepository", lambda connection: store)
     updated = product_body(quantity=5)
 
     with TestClient(app) as client:

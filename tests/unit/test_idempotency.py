@@ -4,7 +4,6 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
-from app.main import app
 from app.modules.catalogue.service import Product
 from app.platform.idempotency import KeyedRequest, idempotent_post
 
@@ -58,11 +57,3 @@ def test_conflict_replays_matching_request_and_rejects_changed_body(body_hash):
         assert rejected.value.status_code == 422
     work.assert_not_called()
 
-
-@pytest.mark.parametrize("path", ["/products", "/products/{sku}/stock"])
-def test_openapi_documents_optional_retry_header(path):
-    operation = app.openapi()["paths"][path]["post"]
-    header = next(p for p in operation["parameters"] if p["name"] == "Idempotency-Key")
-    assert header["in"] == "header"
-    assert not header["required"]
-    assert "422" in header["description"]

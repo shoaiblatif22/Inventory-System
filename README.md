@@ -110,11 +110,17 @@ tests are skipped. CI runs the same tests against a PostgreSQL 18 service contai
 
 ## Repository layout
 
-- `app/platform/`: shared infrastructure, including the health endpoint.
-- `app/modules/`: `catalogue`, `stock`, `till`, `stocktake`, `manual_entry`, and
-  `integrations` feature packages.
-- `app/main.py`: FastAPI entry point and HTTP composition.
-- `worker/`: background worker entry point.
+- `app/__main__.py`: entry point (`python -m app`). Loads config and wires
+  repository -> service -> controller.
+- `app/config.py`: settings (`DATABASE_URL`, `APP_ENV`, `API_HOST`, `API_PORT`), read with
+  `pydantic-settings`. No other module reads the environment.
+- `app/platform/`: shared infrastructure; `controller.py` holds the health endpoint.
+- `app/modules/<feature>/`: one package per feature, added when the feature is built.
+  `controller.py` holds HTTP endpoints only, `service.py` holds business rules (no FastAPI
+  or SQL types), and `repository.py` holds database access, passed into the service.
+  Calls go controller -> service -> repository. Today: `catalogue` (product model) and
+  `stock` (product and stock endpoints, rules and storage).
+- `worker/`: background worker (`python -m worker`), with its settings in `worker/config.py`.
 - `migrations/`: Alembic migrations. See the [database diagram](docs/database.md)
   and [schema snapshot](schema.sql).
 - `tests/`: unit and integration tests.
@@ -137,8 +143,7 @@ lint-imports
 pytest
 ```
 
-CI runs Ruff, mypy, and import-linter directly. The unit-test step also checks
-the import contracts against temporary copies: a till import of `stock.service`
-passes, while a till import of `stock._inventory` fails. To reproduce the latter
-on a throwaway branch, add `from app.modules.stock import _inventory` to a new
-Python file under `app/modules/till/` and run `lint-imports` or `pytest tests/unit`.
+CI runs Ruff, mypy, and import-linter directly. Import-linter also enforces the
+controller -> service -> repository direction. The unit-test step checks the import
+contracts against temporary copies: a catalogue import of `stock.service` passes, while a
+catalogue import of `stock.repository` fails.

@@ -1,11 +1,11 @@
 """Use the migration runner's database URL, not a runtime service login."""
 
-import os
-
 from alembic import context
 from sqlalchemy import create_engine, pool
 
-url = os.environ["DATABASE_URL"]
+from app.config import load_settings
+
+url = load_settings().require_database_url()
 
 if context.is_offline_mode():
     context.configure(url=url, literal_binds=True)
