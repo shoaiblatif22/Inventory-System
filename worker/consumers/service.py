@@ -10,6 +10,8 @@ from uuid import UUID
 from pydantic import BaseModel, Field, JsonValue
 from sqlalchemy import Connection, Engine
 
+from app.platform.observability import correlation_id
+from worker import metrics
 from worker.consumers.repository import InboxRepository
 
 log = logging.getLogger(__name__)
@@ -77,6 +79,16 @@ class Consumer:
 
     def process(self, message: Message) -> Outcome:
         """Commit the outcome; the caller acknowledges only after this returns."""
+        token = correlation_id.set(message.correlation_id)
+        try:
+            outcome = self._process(message)
+            log.info("%s: %s %s (attempt %d)", self._handler.name, message.message_id,
+                     outcome.value, message.attempt)
+            return outcome
+        finally:
+            correlation_id.reset(token)
+
+    def _process(self, message: Message) -> Outcome:
         try:
             with self._database.begin() as connection:
                 if not self._claim(connection, message):
@@ -106,6 +118,7 @@ class Consumer:
                     payload=message.payload, correlation_id=message.correlation_id,
                     attempt=message.attempt + 1, delay=delay,
                 )
+        metrics.RETRIES.labels(self._handler.name).inc()
         return Outcome.RETRY
 
     def _dead_letter(self, message: Message, error: Exception) -> Outcome:
@@ -114,4 +127,5 @@ class Consumer:
         with self._database.begin() as connection:
             if self._claim(connection, message):
                 self._handler.on_failed(connection, message, str(error))
+        metrics.FAILURES.labels(self._handler.name).inc()
         return Outcome.DEAD_LETTER

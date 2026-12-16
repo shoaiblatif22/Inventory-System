@@ -8,6 +8,8 @@ class WorkerSettings(BaseSettings):
 
     database_url: str
     amqp_url: str
+    probe_host: str = "127.0.0.1"  # /health, /ready and /metrics
+    probe_port: int = 8001
 
 
 def load_settings() -> WorkerSettings:
