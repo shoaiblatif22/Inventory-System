@@ -1,4 +1,7 @@
-# PostgreSQL 18 database schema
+---
+title: Database schema
+sidebar_position: 2
+---
 
 ```mermaid
 erDiagram
@@ -58,5 +61,4 @@ perform the work, and store the response in that same transaction.
 `pg_trgm` supports SKU and name search. The schema allows negative stock so a
 sale need not be blocked by a stale stock count.
 
-See the [versioned DDL](../schema.sql) and [bootstrap and upgrade instructions](../migrations/README.md).
-
+See the [versioned DDL](https://github.com/shoaiblatif22/Inventory-System/blob/main/schema.sql) and [bootstrap and upgrade instructions](migrations.md).

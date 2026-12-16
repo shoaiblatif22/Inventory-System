@@ -6,3 +6,6 @@ __pycache__/
 .mypy_cache/
 .import_linter_cache/
 .agent-work/
+website/node_modules/
+website/build/
+website/.docusaurus/
