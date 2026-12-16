@@ -1,0 +1,448 @@
+"""The 63 design checks against a disposable PostgreSQL 18 database at Alembic head."""
+
+import os
+from pathlib import Path
+from uuid import uuid4
+
+import psycopg
+import pytest
+from alembic import command
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+from psycopg import errors, sql
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DBAPIError
+
+ROOT = Path(__file__).resolve().parents[2]
+SHOP = "SELECT set_config('app.organisation_id', %s, true)"
+RELAY = (
+    "SELECT id FROM outbox WHERE published_at IS NULL AND available_at <= now() "
+    "ORDER BY available_at, id LIMIT %s FOR UPDATE SKIP LOCKED"
+)
+LINE_SQL = (
+    "INSERT INTO sale_lines (organisation_id, sale_id, product_id, source, description, "
+    "quantity, unit_price_pence, vat_rate_code, vat_rate_bp, entry_id) "
+    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+)
+
+
+def config():
+    return Config(str(ROOT / "alembic.ini"))
+
+
+@pytest.fixture
+def cluster():
+    url = os.environ.get("SCHEMA_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Run via Compose smoke or set SCHEMA_TEST_DATABASE_URL for PostgreSQL 18")
+    return make_url(url)
+
+
+def connect(url, **kwargs):
+    return psycopg.connect(
+        **url.translate_connect_args(username="user", database="dbname"), **url.query, **kwargs
+    )
+
+
+@pytest.fixture
+def empty_db(cluster, monkeypatch):
+    name = f"schema_test_{uuid4().hex}"
+    with connect(cluster, autocommit=True) as admin:
+        assert admin.info.server_version // 10000 == 18
+        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+        url = cluster.set(database=name)
+        monkeypatch.setenv("DATABASE_URL", url.render_as_string(hide_password=False))
+        try:
+            yield url
+        finally:
+            admin.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(name)))
+
+
+@pytest.fixture
+def migrated_db(empty_db):
+    command.upgrade(config(), "head")
+    return empty_db
+
+
+@pytest.fixture
+def shops(migrated_db):
+    with connect(migrated_db) as conn:
+        org_a, org_b = uuid4(), uuid4()
+        conn.execute(
+            "INSERT INTO organisations (id, name) VALUES (%s, 'Shop A'), (%s, 'Shop B')",
+            (org_a, org_b),
+        )
+        product_sql = (
+            "INSERT INTO products (organisation_id, sku, name, price_pence) "
+            "VALUES (%s, 'COKE-330', 'Coca-Cola 330ml can', %s) RETURNING id"
+        )
+        prod_a = one(conn, product_sql, (org_a, 90))
+        prod_b = one(conn, product_sql, (org_b, 95))
+        conn.commit()
+        yield conn, org_a, org_b, prod_a, prod_b
+
+
+def one(conn, statement, params=()):
+    return conn.execute(statement, params).fetchone()[0]
+
+
+def check(conn, statement, params=(), *, error=None):
+    """Isolate each expected violation so it cannot abort the surrounding test."""
+    if error is None:
+        conn.execute(statement, params)
+    else:
+        with pytest.raises(error), conn.transaction():
+            conn.execute(statement, params)
+
+
+def as_app(conn, org):
+    conn.execute("SET LOCAL ROLE inventory_app")
+    conn.execute(SHOP, (str(org),))
+
+
+def sale_line(conn, org, sale, product, *, entry=None, price=90):
+    row = conn.execute(
+        LINE_SQL + " ON CONFLICT (organisation_id, entry_id) DO NOTHING RETURNING id",
+        (org, sale, product, "scan", None, 1, price, "standard", 2000, entry or uuid4()),
+    ).fetchone()
+    return row[0] if row else None
+
+
+V2_TABLES = {
+    "organisations", "products", "product_identifiers", "quick_keys", "sales", "sale_lines",
+    "stock_takes", "stock_take_counts", "stock_movements", "idempotency_keys", "outbox", "inbox",
+    "accounting_connections", "accounting_mappings", "accounting_sync_jobs",
+}
+V2_INDEXES = {
+    "products_name_trgm", "products_sku_trgm", "product_identifiers_product", "sale_lines_sale",
+    "sale_lines_product", "stock_take_counts_take", "stock_movements_product",
+    "idempotency_keys_expiry", "outbox_due", "inbox_processed", "accounting_connections_one_live",
+    "accounting_sync_jobs_status",
+}
+
+
+def test_head_installs_v2_tables_policies_and_indexes(migrated_db):
+    with connect(migrated_db) as conn:
+        assert one(conn, "SELECT version_num FROM alembic_version") == (
+            ScriptDirectory.from_config(config()).get_current_head()
+        )
+        tables = conn.execute("""
+            SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace
+                AND relkind = 'r' AND relrowsecurity
+        """).fetchall()
+        assert V2_TABLES <= {row[0] for row in tables}
+        indexes = conn.execute("SELECT indexname FROM pg_indexes WHERE schemaname = 'public'")
+        assert V2_INDEXES <= {row[0] for row in indexes}
+        policies = set(conn.execute("""
+            SELECT tablename, policyname FROM pg_policies WHERE schemaname = 'public'
+        """).fetchall())
+        assert {(table, "tenant_isolation") for table in V2_TABLES} <= policies
+        assert ("outbox", "outbox_relay") in policies
+        assert not one(conn, "SELECT has_table_privilege('inventory_app', 'alembic_version', 'UPDATE')")
+        assert not one(conn, "SELECT has_table_privilege('inventory_worker', 'alembic_version', 'UPDATE')")
+
+
+def test_second_upgrade_leaves_catalog_and_data_unchanged(shops):
+    conn, _, _, _, _ = shops
+
+    def snapshot():
+        return (
+            conn.execute("SELECT oid, xmin FROM pg_class WHERE relnamespace = 'public'::regnamespace "
+                         "ORDER BY oid").fetchall(),
+            conn.execute("SELECT oid, xmin FROM pg_policy ORDER BY oid").fetchall(),
+            conn.execute("SELECT version_num, xmin FROM alembic_version").fetchall(),
+            conn.execute("SELECT *, xmin FROM products ORDER BY id").fetchall(),
+        )
+
+    before = snapshot()
+    conn.commit()
+    command.upgrade(config(), "head")
+    assert snapshot() == before
+
+
+def test_v2_refuses_to_drop_populated_legacy_catalogue(empty_db):
+    command.upgrade(config(), "0001_inventory")
+    with connect(empty_db) as conn:
+        conn.execute("INSERT INTO inventory.products (sku, name) VALUES ('EX-1', 'Example')")
+    with pytest.raises(DBAPIError, match=r"Export and assign legacy inventory\.products rows"):
+        command.upgrade(config(), "0002_schema_v2")
+    with connect(empty_db) as conn:
+        assert one(conn, "SELECT sku FROM inventory.products") == "EX-1"
+        assert one(conn, "SELECT version_num FROM alembic_version") == "0001_inventory"
+
+
+def test_v2_downgrade_and_reupgrade(empty_db):
+    command.upgrade(config(), "0002_schema_v2")
+    command.downgrade(config(), "0001_inventory")
+    with connect(empty_db) as conn:
+        assert one(conn, "SELECT to_regclass('public.organisations')") is None
+        assert one(conn, "SELECT count(*) FROM inventory.products") == 0
+    command.upgrade(config(), "0002_schema_v2")
+    with connect(empty_db) as conn:
+        assert one(conn, "SELECT count(*) FROM public.organisations") == 0
+
+
+def test_catalogue(shops):
+    conn, org_a, org_b, prod_a, prod_b = shops
+    assert one(conn, "SELECT count(*) FROM products WHERE sku = 'COKE-330'") == 2
+    barcode_sql = "INSERT INTO product_identifiers (organisation_id, value, product_id, kind) "
+    check(conn, barcode_sql + "VALUES (%s, '5000112637922', %s, 'gtin'), "
+          "(%s, '5000112637922', %s, 'gtin')", (org_a, prod_a, org_b, prod_b))
+    check(conn, barcode_sql + "VALUES (%s, '5000112637922', %s, 'gtin')", (org_a, prod_a),
+          error=errors.UniqueViolation)
+    check(conn, barcode_sql + "VALUES (%s, 'X-1', %s, 'gtin')", (org_a, prod_b),
+          error=errors.ForeignKeyViolation)
+    case_sql = (
+        "INSERT INTO product_identifiers (organisation_id, value, product_id, kind, units_per_scan) "
+        "VALUES (%s, %s, %s, 'gtin', %s)"
+    )
+    check(conn, case_sql, (org_a, '5000112637939', prod_a, 12))
+    check(conn, case_sql, (org_a, 'X-2', prod_a, 0), error=errors.CheckViolation)
+    check(conn, "INSERT INTO quick_keys (organisation_id, position, product_id) VALUES (%s, 0, %s)",
+          (org_a, prod_b), error=errors.ForeignKeyViolation)
+    assert one(conn, "SELECT count(*) FROM products WHERE organisation_id = %s "
+               "AND name %% 'coca cola can'", (org_a,)) == 1
+    assert one(conn, "SELECT vat_rate_code FROM products WHERE id = %s", (prod_a,)) == "standard"
+    check(conn, "UPDATE products SET vat_rate_code = 'luxury' WHERE id = %s", (prod_a,),
+          error=errors.CheckViolation)
+
+
+def test_till(shops):
+    conn, org_a, org_b, prod_a, prod_b = shops
+    sale = one(conn, "INSERT INTO sales (organisation_id) VALUES (%s) RETURNING id", (org_a,))
+    entry = uuid4()
+    line_id = sale_line(conn, org_a, sale, prod_a, entry=entry)
+    assert sale_line(conn, org_a, sale, prod_a, entry=entry) is None
+    movement = (
+        "INSERT INTO stock_movements (organisation_id, product_id, change_qty, movement_type, "
+        "sale_line_id) VALUES (%s, %s, %s, %s, %s)"
+    )
+    conn.execute(movement, (org_a, prod_a, -1, "sale", line_id))
+    conn.execute("UPDATE products SET quantity_on_hand = quantity_on_hand - 1 WHERE id = %s",
+                 (prod_a,))
+    assert one(conn, "SELECT quantity_on_hand FROM products WHERE id = %s", (prod_a,)) == -1
+    check(conn, movement, (org_a, prod_a, -1, "sale", line_id), error=errors.UniqueViolation)
+    check(conn, movement, (org_a, prod_a, 1, "sale", line_id), error=errors.CheckViolation)
+    check(conn, movement, (org_a, prod_a, -1, "sale", None), error=errors.CheckViolation)
+    check(conn, movement, (org_a, prod_a, 1, "sale_reversal", line_id))
+    check(conn, LINE_SQL,
+          (org_a, sale, None, "unlisted", "Handmade card", 1, 350, "zero", 0, uuid4()))
+    check(conn, LINE_SQL, (org_a, sale, None, "unlisted", None, 1, 350, "zero", 0, uuid4()),
+          error=errors.CheckViolation)
+    check(conn, LINE_SQL, (org_a, sale, None, "scan", None, 1, 90, "standard", 2000, uuid4()),
+          error=errors.CheckViolation)
+    check(conn, LINE_SQL, (org_b, sale, prod_b, "scan", None, 1, 95, "standard", 2000, uuid4()),
+          error=errors.ForeignKeyViolation)
+    check(conn, LINE_SQL, (org_a, sale, prod_a, "scan", None, 1, 90, "zero", 2000, uuid4()),
+          error=errors.CheckViolation)
+    check(conn, LINE_SQL, (org_a, sale, prod_a, "scan", None, 1, 90, "standard", 0, uuid4()),
+          error=errors.CheckViolation)
+    check(conn, "UPDATE sales SET status = 'completed' WHERE id = %s", (sale,),
+          error=errors.CheckViolation)
+
+
+def test_stock_take(shops):
+    conn, org_a, _, prod_a, _ = shops
+    take = one(conn, "INSERT INTO stock_takes (organisation_id) VALUES (%s) RETURNING id", (org_a,))
+    count = (
+        "INSERT INTO stock_take_counts (organisation_id, stock_take_id, product_id, source, "
+        "quantity, entry_id) VALUES (%s, %s, %s, %s, 0, %s)"
+    )
+    check(conn, count, (org_a, take, prod_a, "manual", uuid4()))
+    check(conn, count, (org_a, take, prod_a, "scan", uuid4()), error=errors.CheckViolation)
+    movement = (
+        "INSERT INTO stock_movements (organisation_id, product_id, change_qty, movement_type, "
+        "stock_take_id) VALUES (%s, %s, %s, 'count', %s)"
+    )
+    check(conn, movement, (org_a, prod_a, 5, None), error=errors.CheckViolation)
+    check(conn, movement, (org_a, prod_a, 25, take))
+    check(conn, movement, (org_a, prod_a, 3, take), error=errors.UniqueViolation)
+
+    # Counted 10 at 10:00, sold 1 at 10:30, completed at 11:00: target must be 9, not 10.
+    prod_c = one(conn, "INSERT INTO products (organisation_id, sku, name) "
+                 "VALUES (%s, 'MUG-01', 'Mug') RETURNING id", (org_a,))
+    take2 = one(conn, "INSERT INTO stock_takes (organisation_id) VALUES (%s) RETURNING id", (org_a,))
+    conn.execute(
+        "INSERT INTO stock_take_counts (organisation_id, stock_take_id, product_id, source, "
+        "quantity, entry_id, created_at) "
+        "VALUES (%s, %s, %s, 'manual', 10, %s, now() - interval '60 minutes')",
+        (org_a, take2, prod_c, uuid4()),
+    )
+    sale = one(conn, "INSERT INTO sales (organisation_id) VALUES (%s) RETURNING id", (org_a,))
+    mug_line = sale_line(conn, org_a, sale, prod_c, price=800)
+    conn.execute(
+        "INSERT INTO stock_movements (organisation_id, product_id, change_qty, movement_type, "
+        "sale_line_id, created_at) VALUES (%s, %s, -1, 'sale', %s, now() - interval '30 minutes')",
+        (org_a, prod_c, mug_line),
+    )
+    assert one(conn, """
+        WITH counted AS (
+            SELECT product_id, sum(quantity) AS qty, max(created_at) AS counted_at
+            FROM stock_take_counts WHERE stock_take_id = %s GROUP BY product_id)
+        SELECT c.qty + COALESCE((
+            SELECT sum(m.change_qty) FROM stock_movements m
+            WHERE m.product_id = c.product_id AND m.movement_type <> 'count'
+              AND m.created_at > c.counted_at), 0)
+        FROM counted c WHERE c.product_id = %s
+        """, (take2, prod_c)) == 9
+
+
+def test_outbox_and_inbox(shops, migrated_db):
+    conn, org_a, org_b, _, _ = shops
+    marker = str(uuid4())
+    with conn.transaction(force_rollback=True):
+        conn.execute("INSERT INTO sales (organisation_id) VALUES (%s)", (org_a,))
+        conn.execute(
+            "INSERT INTO outbox (organisation_id, exchange, routing_key, payload) "
+            "VALUES (%s, 'events', 'sale.completed', jsonb_build_object('marker', %s::text))",
+            (org_a, marker),
+        )
+    assert one(conn, "SELECT count(*) FROM outbox WHERE payload->>'marker' = %s", (marker,)) == 0
+
+    outbox_sql = (
+        "INSERT INTO outbox (organisation_id, exchange, routing_key, payload) "
+        "VALUES (%s, 'events', 'sale.completed', '{}') RETURNING id"
+    )
+    due_a, due_b = (one(conn, outbox_sql, (org,)) for org in (org_a, org_b))
+    delayed = one(conn,
+                  "INSERT INTO outbox (organisation_id, exchange, routing_key, payload, available_at) "
+                  "VALUES (%s, 'jobs', 'accounting.sync', '{}', now() + interval '10 minutes') "
+                  "RETURNING id", (org_a,))
+    conn.commit()
+    with conn.transaction(force_rollback=True):
+        due_ids = {row[0] for row in conn.execute(RELAY, (1000,))}
+    assert delayed not in due_ids
+    assert {due_a, due_b} <= due_ids
+
+    with connect(migrated_db) as w1, connect(migrated_db) as w2:
+        for worker in (w1, w2):
+            worker.execute("SET ROLE inventory_worker")
+            worker.commit()
+        assert one(w1, RELAY, (1,)) != one(w2, RELAY, (1,))  # SKIP LOCKED
+        w1.rollback()
+        w2.rollback()
+        assert one(w1, "SELECT count(DISTINCT organisation_id) FROM outbox") == 2
+        assert one(w1, "SELECT count(*) FROM products") == 0
+        assert one(w1, "UPDATE outbox SET published_at = now() WHERE id = %s RETURNING id",
+                   (due_b,)) == due_b
+
+    with conn.transaction():
+        as_app(conn, org_a)
+        assert {row[0] for row in conn.execute("SELECT DISTINCT organisation_id FROM outbox")} == {org_a}
+
+    msg = uuid4()
+    inbox = "INSERT INTO inbox (consumer, message_id, organisation_id) VALUES (%s, %s, %s)"
+    conn.execute(inbox, ("accounting-sync", msg, org_a))
+    check(conn, inbox, ("accounting-sync", msg, org_a), error=errors.UniqueViolation)
+    check(conn, inbox, ("low-stock-alerts", msg, org_a))
+
+
+def test_idempotency_keys(shops, migrated_db):
+    conn, org_a, org_b, _, _ = shops
+    insert = (
+        "INSERT INTO idempotency_keys (organisation_id, key, request_method, request_path, "
+        "request_hash) VALUES (%s, %s, 'POST', '/api/v1/products', 'abc')"
+    )
+    key_sql = insert + " ON CONFLICT DO NOTHING RETURNING key"
+    with connect(migrated_db) as c1, connect(migrated_db) as c2:
+        c1.execute(key_sql, (org_a, "key-1"))
+        c2.execute("SET lock_timeout = '300ms'")
+        c2.commit()
+        check(c2, key_sql, (org_a, "key-1"), error=errors.LockNotAvailable)
+        c1.execute("UPDATE idempotency_keys SET response_status = 201, response_body = '{\"id\": 1}' "
+                   "WHERE organisation_id = %s AND key = 'key-1'", (org_a,))
+        c1.commit()
+        assert c2.execute(key_sql, (org_a, "key-1")).fetchone() is None
+        assert one(c2, "SELECT response_status FROM idempotency_keys "
+                   "WHERE organisation_id = %s AND key = 'key-1'", (org_a,)) == 201
+    check(conn, insert, (org_b, "key-1"))
+
+
+def test_accounting(shops, migrated_db):
+    conn, org_a, org_b, _, _ = shops
+    connection_sql = (
+        "INSERT INTO accounting_connections (organisation_id, provider, external_tenant_id, "
+        "access_token_encrypted, refresh_token_encrypted, access_expires_at) "
+        "VALUES (%s, %s, %s, %s, %s, now() + interval '1 hour') RETURNING id"
+    )
+    check(conn, "INSERT INTO accounting_connections (organisation_id, provider, external_tenant_id) "
+          "VALUES (%s, 'xero', 't-1')", (org_a,), error=errors.CheckViolation)
+    qb = one(conn, connection_sql, (org_a, "quickbooks", "realm-1", b"enc-a", b"enc-r"))
+    check(conn, connection_sql, (org_a, "quickbooks", "realm-2", b"enc-a", b"enc-r"),
+          error=errors.UniqueViolation)
+    check(conn, "UPDATE accounting_connections SET status = 'disconnected' WHERE id = %s", (qb,),
+          error=errors.CheckViolation)
+    check(conn, connection_sql, (org_a, "xero", "tenant-1", b"enc-a", b"enc-r"))
+    mapping = ("INSERT INTO accounting_mappings (organisation_id, connection_id, local_key, external_id) "
+               "VALUES (%s, %s, %s, '42')")
+    check(conn, mapping, (org_a, qb, "VAT standard"), error=errors.CheckViolation)
+    check(conn, mapping, (org_a, qb, "vat:standard"))
+    job_sql = (
+        "INSERT INTO accounting_sync_jobs (organisation_id, connection_id, kind, business_date) "
+        "VALUES (%s, %s, 'daily_sales', '2026-12-15') RETURNING id"
+    )
+    job = one(conn, job_sql, (org_a, qb))
+    check(conn, job_sql, (org_a, qb), error=errors.UniqueViolation)
+    check(conn, "UPDATE accounting_sync_jobs SET status = 'succeeded' WHERE id = %s", (job,),
+          error=errors.CheckViolation)
+    check(conn, "UPDATE accounting_sync_jobs SET status = 'failed' WHERE id = %s", (job,),
+          error=errors.CheckViolation)
+    check(conn, job_sql, (org_b, qb), error=errors.ForeignKeyViolation)
+    assert len(str(job)) <= 50  # QuickBooks requestid limit
+    conn.commit()
+
+    # The worker gets its shop from a message header and schedules a delayed retry.
+    with connect(migrated_db) as worker:
+        worker.execute("SET ROLE inventory_worker")
+        worker.commit()
+        with worker.transaction():
+            worker.execute(SHOP, (str(org_a),))
+            worker.execute(
+                "INSERT INTO inbox (consumer, message_id, organisation_id) "
+                "VALUES ('accounting-sync', %s, %s)", (uuid4(), org_a),
+            )
+            worker.execute(
+                "UPDATE accounting_sync_jobs SET status = 'retrying', attempts = attempts + 1, "
+                "next_attempt_at = now() + interval '40 seconds', last_error = 'HTTP 503' "
+                "WHERE id = %s", (job,),
+            )
+            worker.execute(
+                "INSERT INTO outbox (organisation_id, exchange, routing_key, payload, available_at) "
+                "VALUES (%s, 'jobs', 'accounting.sync', jsonb_build_object('job_id', %s::text), "
+                "now() + interval '40 seconds')", (org_a, str(job)),
+            )
+        with worker.transaction():
+            worker.execute(SHOP, (str(org_a),))
+            status = one(worker, "SELECT status FROM accounting_sync_jobs WHERE id = %s", (job,))
+            pending = one(worker, "SELECT count(*) FROM outbox WHERE payload->>'job_id' = %s "
+                          "AND available_at > now() AND published_at IS NULL", (str(job),))
+            assert (status, pending) == ("retrying", 1)
+        with worker.transaction():
+            worker.execute(SHOP, (str(org_b),))
+            assert worker.execute(
+                "UPDATE accounting_sync_jobs SET last_error = 'x' WHERE id = %s RETURNING id", (job,),
+            ).fetchall() == []
+
+    with conn.transaction():
+        as_app(conn, org_b)
+        assert one(conn, "SELECT count(*) FROM accounting_connections") == 0
+
+
+def test_api_row_level_security(shops):
+    conn, org_a, org_b, prod_a, _ = shops
+    sale = one(conn, "INSERT INTO sales (organisation_id) VALUES (%s) RETURNING id", (org_a,))
+    conn.commit()
+    with conn.transaction():
+        conn.execute("SET LOCAL ROLE inventory_app")
+        assert one(conn, "SELECT count(*) FROM products") == 0
+    with conn.transaction():
+        as_app(conn, org_a)
+        assert {row[0] for row in conn.execute("SELECT organisation_id FROM products")} == {org_a}
+        check(conn, "INSERT INTO products (organisation_id, sku, name) VALUES (%s, 'X', 'X')",
+              (org_b,), error=errors.InsufficientPrivilege)
+        check(conn, "INSERT INTO products (organisation_id, sku, name) VALUES (%s, 'APP-1', 'App')",
+              (org_a,))
+        check(conn, LINE_SQL, (org_a, sale, prod_a, "manual", None, 2, 90, "standard", 2000, uuid4()))
+    with conn.transaction():
+        as_app(conn, org_b)
+        assert one(conn, "SELECT count(*) FROM sale_lines") == 0

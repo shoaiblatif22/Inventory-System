@@ -9,7 +9,7 @@ def check_database(url: str) -> None:
     engine = create_engine(url, connect_args={"connect_timeout": 2})
     try:
         with engine.connect() as connection:
-            connection.execute(text("SELECT sku FROM inventory.products LIMIT 0"))
+            connection.execute(text("SELECT sku FROM public.products LIMIT 0"))
     finally:
         engine.dispose()
 

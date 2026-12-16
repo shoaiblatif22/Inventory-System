@@ -16,11 +16,14 @@ PostgreSQL 18, and RabbitMQ. Open the RabbitMQ management UI at
 <http://localhost:15672> and sign in with `inventory` / `local-rabbitmq`.
 These credentials are for local development only.
 
-PostgreSQL initializes separate `inventory_app` and `inventory_worker` logins on
-an empty volume. Compose applies the Alembic migrations before starting the API
-and worker. PostgreSQL 18 stores its data in a named volume mounted at
-`/var/lib/postgresql`. The API still stores products in memory; the worker
-connects to RabbitMQ but does not yet process jobs.
+On an empty volume, PostgreSQL bootstraps the cluster-wide `inventory_app` and
+`inventory_worker` roles and creates separate API and worker logins. Compose then
+runs `alembic upgrade head` to install the 15-table tenant schema before starting
+those services. For an existing volume or a staging/RDS database, see the
+[role bootstrap and upgrade instructions](migrations/README.md). PostgreSQL 18
+stores its data in a named volume mounted at `/var/lib/postgresql`. The API still
+stores products in memory; neither its endpoints nor its OpenAPI contract changed.
+The worker connects to RabbitMQ but does not yet process jobs.
 
 For a background start that waits for the services to be healthy:
 
@@ -59,6 +62,13 @@ gives `docker compose up --wait` 120 seconds from invocation, including the
 Postgres and RabbitMQ image pulls and the application build. It reports the
 elapsed time, calls `/health` and the RabbitMQ management API, checks the volume,
 migration and separate database logins, and runs the rest of the Python suite.
+That includes all 63 schema behaviour checks from the design reference, run by
+pytest against disposable PostgreSQL 18 databases upgraded to the current
+Alembic head. To run only those tests against a separate PostgreSQL 18 test
+server, bootstrap its roles first, then set `SCHEMA_TEST_DATABASE_URL` to a
+`postgresql+psycopg://…` admin URL and run `pytest tests/integration/test_schema.py`.
+The tests need permission to create and drop scratch databases and assume the
+admin can act as both runtime group roles.
 
 ## Repository layout
 

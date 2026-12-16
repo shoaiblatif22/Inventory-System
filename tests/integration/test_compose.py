@@ -98,28 +98,50 @@ def test_compose_starts_healthy_services_and_runs_tests():
             "exec", "-T", "postgres", "psql", "-U", "postgres", "-d", "inventory", "-Atc",
             "SELECT version_num FROM alembic_version",
         )
-        assert revision == "0001_inventory"
+        expected_head = compose(
+            "exec", "-T", "api", "python", "-c",
+            "from alembic.config import Config; from alembic.script import ScriptDirectory; "
+            "print(ScriptDirectory.from_config(Config('alembic.ini')).get_current_head())",
+        )
+        assert revision == expected_head
 
-        for service, role, can_insert in (
-            ("api", "inventory_app", True),
-            ("worker", "inventory_worker", False),
+        for service, login, role in (
+            ("api", "inventory_api", "inventory_app"),
+            ("worker", "inventory_worker_login", "inventory_worker"),
         ):
             result = compose(
                 "exec", "-T", service, "python", "-c",
                 "import json, os; from sqlalchemy import create_engine; "
                 "connection = create_engine(os.environ['DATABASE_URL']).connect(); "
                 "connection.exec_driver_sql('SELECT sku, name, quantity_on_hand "
-                "FROM inventory.products'); "
+                "FROM public.products'); "
                 "row = connection.exec_driver_sql(\"SELECT current_user, "
-                "has_table_privilege(current_user, 'inventory.products', 'INSERT')\").one(); "
+                f"pg_has_role(current_user, '{role}', 'USAGE'), "
+                "has_table_privilege(current_user, 'public.products', 'INSERT'), "
+                "row_security_active('public.products')\").one(); "
                 "print(json.dumps(list(row)))",
             )
-            assert json.loads(result) == [role, can_insert]
+            assert json.loads(result) == [login, True, True, True]
 
-        # Run the rest of the suite; the smoke test is already running here.
+        # Roles live on the cluster, so bootstrapping via another database must preserve them.
+        roles_query = (
+            "SELECT rolname, oid, rolcanlogin FROM pg_roles "
+            "WHERE rolname IN ('inventory_app', 'inventory_worker') ORDER BY rolname"
+        )
+        psql = ("exec", "-T", "postgres", "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1")
+        before = compose(*psql, "-d", "inventory", "-Atc", roles_query)
+        assert [(row.split("|")[0], row.split("|")[2]) for row in before.splitlines()] == [
+            ("inventory_app", "f"), ("inventory_worker", "f"),
+        ]
+        compose(*psql, "-d", "postgres", "-f", "/docker-entrypoint-initdb.d/10-roles.sql")
+        assert compose(*psql, "-d", "inventory", "-Atc", roles_query) == before
+
+        # The existing CI integration job reaches the PostgreSQL tests through this runner.
         print(compose(
-            "run", "--rm", "--no-deps", "api", "pytest", "-q",
-            "--ignore=tests/integration/test_compose.py", timeout=120,
+            "run", "--rm", "--no-deps",
+            "-e", "SCHEMA_TEST_DATABASE_URL=postgresql+psycopg://postgres:local-postgres"
+            "@postgres/inventory",
+            "api", "pytest", "-q", "--ignore=tests/integration/test_compose.py", timeout=120,
         ))
     finally:
         compose("down", "--volumes", "--remove-orphans", timeout=60)

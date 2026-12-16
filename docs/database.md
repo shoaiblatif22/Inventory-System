@@ -1,15 +1,36 @@
-# Local database schema
+# PostgreSQL 18 database schema
 
 ```mermaid
 erDiagram
-    PRODUCTS {
-        text sku PK
-        text name
-        bigint quantity_on_hand
-    }
+    ORGANISATIONS ||--o{ PRODUCTS : owns
+    ORGANISATIONS ||--o{ SALES : owns
+    ORGANISATIONS ||--o{ STOCK_TAKES : owns
+    ORGANISATIONS ||--o{ IDEMPOTENCY_KEYS : scopes
+    ORGANISATIONS ||--o{ OUTBOX : produces
+    ORGANISATIONS ||--o{ INBOX : processes
+    ORGANISATIONS ||--o{ ACCOUNTING_CONNECTIONS : configures
+    PRODUCTS ||--o{ PRODUCT_IDENTIFIERS : has
+    PRODUCTS ||--o| QUICK_KEYS : has
+    SALES ||--o{ SALE_LINES : contains
+    PRODUCTS |o--o{ SALE_LINES : identifies
+    STOCK_TAKES ||--o{ STOCK_TAKE_COUNTS : contains
+    PRODUCTS ||--o{ STOCK_TAKE_COUNTS : counted_as
+    PRODUCTS ||--o{ STOCK_MOVEMENTS : tracks
+    SALE_LINES |o--o{ STOCK_MOVEMENTS : generates
+    STOCK_TAKES |o--o{ STOCK_MOVEMENTS : reconciles
+    ACCOUNTING_CONNECTIONS ||--o{ ACCOUNTING_MAPPINGS : defines
+    ACCOUNTING_CONNECTIONS ||--o{ ACCOUNTING_SYNC_JOBS : receives
 ```
 
-`inventory.products` is owned by the migration runner. `inventory_app` can
-read and write products; `inventory_worker` has read-only access. Neither
-runtime login can create objects in the `inventory` schema. The API still uses
-in-memory storage; the table is initialized for future persistence work.
+The 15 application tables live in `public`. Foreign keys between tenant-owned
+rows include `organisation_id`, and all application tables enforce row-level
+security for the runtime roles. Set the tenant at the start of a transaction
+using `SELECT set_config('app.organisation_id', '<uuid>', true)`. Without a tenant,
+no tenant rows are visible. The worker's outbox relay is the exception: it can
+read and update outbox messages across tenants; the relay query selects those due for delivery.
+
+`pg_trgm` supports SKU and name search. The schema allows negative stock so a
+sale need not be blocked by a stale stock count. The API still uses in-memory
+storage; these migrations do not change its HTTP or OpenAPI contracts.
+
+See the [versioned DDL](../schema.sql) and [bootstrap and upgrade instructions](../migrations/README.md).
