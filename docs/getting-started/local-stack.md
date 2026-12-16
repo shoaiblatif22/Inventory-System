@@ -38,6 +38,41 @@ also checks database access with each service's own login; `/health` itself
 remains a liveness check. Interactive OpenAPI docs are at `/docs` and the
 OpenAPI schema is at `/openapi.json`.
 
+## Demo data for manual testing
+
+Load a demo shop with 18 products, barcodes (including a 12-can case barcode),
+quick keys, opening stock and one completed sale:
+
+```sh
+docker compose exec -T postgres psql -U postgres -d inventory -f - < seed/demo-shop.sql
+```
+
+Then open <http://localhost:8000/docs>, choose an endpoint, click **Try it out**
+and put `00000000-0000-4000-8000-00000000d3e0` in the `X-Organisation-ID`
+field. Some things to try:
+
+- `GET /products` lists the 17 active products; add `archived=true` for the
+  discontinued `CHOC-XMAS`.
+- `GET /products/by-barcode/{barcode}` with `5000112637922` (one can) or
+  `15000112637929` (a case of 12).
+- `DELETE /products/{sku}` on `COLA-ZERO` archives it, because it has stock
+  history; on `LIGHTER` it deletes it, because it has none.
+- Import `seed/demo-import.csv` (the worker must be running), then look up the
+  returned `id` with `GET /products/imports/{id}`: two products created, one
+  updated and two rejected rows. The body is raw CSV, which is easiest to send
+  from a terminal:
+
+  ```sh
+  curl -H "X-Organisation-ID: 00000000-0000-4000-8000-00000000d3e0" \
+    -H "Content-Type: text/csv" --data-binary @seed/demo-import.csv \
+    http://localhost:8000/products/imports
+  ```
+
+Run the script again at any time to reset the demo shop. Other shops are left
+alone.
+
+## Stopping
+
 Use `docker compose down` to stop the stack and keep the PostgreSQL volume.
 Use `docker compose down --volumes` to delete local data and reinitialize on
 next start.

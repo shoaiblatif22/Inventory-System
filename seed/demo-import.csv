@@ -1,0 +1,6 @@
+SKU,Name,Price,VAT rate,Barcode
+COLA-330,Cola 330ml can,0.95,,5000112637922
+SQUASH-1L,Orange squash 1L,1.50,,5010029000061
+APPLES-6,Apples x6,2.10,zero,
+BAD-PRICE,Price with three decimals,1.999,,
+CLASH,Barcode already on cola,1.00,,5000112638721
