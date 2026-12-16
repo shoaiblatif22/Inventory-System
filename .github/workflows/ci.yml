@@ -18,4 +18,5 @@ jobs:
       - run: mypy
       - run: lint-imports
       - run: pytest tests/unit -q
-      - run: pytest tests/integration -q
+      - name: Integration tests (including clean Compose startup)
+        run: pytest tests/integration -q -rP

@@ -76,6 +76,16 @@ def test_compose_starts_healthy_services_and_runs_tests():
                     for mount in container["Mounts"]
                 )
 
+        # Verify the worker has an actual AMQP session, not just a fresh heartbeat file.
+        connections = compose(
+            "exec", "-T", "rabbitmq", "rabbitmqctl", "list_connections",
+            "user", "vhost", "--formatter", "json",
+        )
+        assert any(
+            connection["user"] == "inventory" and connection["vhost"] == "/"
+            for connection in json.loads(connections)
+        ), connections
+
         postgres_details = compose(
             "exec", "-T", "postgres", "psql", "-U", "postgres", "-d", "inventory", "-Atc",
             "SELECT current_setting('server_version_num'), current_setting('data_directory')",
