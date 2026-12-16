@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   pipeline:
-    uses: shoaiblatif22/Toolkit/.github/workflows/ci-cd.yml@feat/ci-cd-template  # switch to @main once Toolkit merges
+    uses: shoaiblatif22/Toolkit/.github/workflows/ci-cd.yml@main
     with:
       lint-command: ruff check . && mypy && lint-imports
       postgres-image: public.ecr.aws/docker/library/postgres:18  # Docker Hub pulls fail on runners
