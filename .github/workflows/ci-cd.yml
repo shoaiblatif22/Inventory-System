@@ -1,6 +1,6 @@
-# Build, test, Docker build and a manually approved push to ghcr.io, from the Toolkit
-# template (Toolkit: ci-cd-templates/README.md). Only values that differ from the
-# template defaults are set here.
+# Build, unit and integration tests in parallel, then build and push the image to ghcr.io on
+# every run, from the Toolkit template (Toolkit: ci-cd-templates/README.md). Only values that
+# differ from the template defaults are set here.
 name: ci-cd
 
 on:
@@ -10,7 +10,7 @@ on:
 
 permissions:
   contents: read
-  packages: write   # docker-push publishes to ghcr.io
+  packages: write   # the docker job pushes to ghcr.io
 
 jobs:
   pipeline:
@@ -19,7 +19,9 @@ jobs:
       # build
       lint-command: ruff check . && mypy && lint-imports
       build-command: python -m pip wheel --no-deps --wheel-dir dist .
-      # test
+      # unit-tests
+      unit-test-command: pytest tests/unit -q
+      # integration-tests
       postgres-image: public.ecr.aws/docker/library/postgres:18  # Docker Hub pulls fail on runners
       postgres-db: inventory
       postgres-password: local-postgres
@@ -32,13 +34,11 @@ jobs:
         RABBITMQ_TEST_URL=amqp://inventory:local-rabbitmq@localhost:5672/%2F
         RABBITMQ_TEST_CONTAINER=rabbitmq
         POSTGRES_TEST_CONTAINER=postgres
-      test-command: |
-        pytest tests/unit -q
+      integration-test-command: |
         for f in docker/postgres/*.sql; do PGPASSWORD=local-postgres psql -h localhost -U postgres -d inventory -v ON_ERROR_STOP=1 -f "$f"; done
         pytest tests/integration -q
-      # docker-build and docker-push
+      # docker: pushes :<sha> on every run, plus :latest on main
       docker-context: .
       dockerfile: Dockerfile
       registry: ghcr.io
       image-name: shoaiblatif22/inventory-system
-      push-environment: registry   # needs required reviewers: the push waits for approval
