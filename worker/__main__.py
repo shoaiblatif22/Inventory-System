@@ -1,8 +1,9 @@
-"""Relay outbox messages to RabbitMQ and run nightly database maintenance."""
+"""Relay outbox messages, run message consumers and nightly database maintenance."""
 
 import argparse
 import signal
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from threading import Event
 from types import FrameType
@@ -11,10 +12,13 @@ import pika
 from sqlalchemy import Engine, create_engine, text
 
 from worker.config import load_settings
+from worker.consumers import broker as consumers
+from worker.consumers.service import Consumer, Handler
 from worker.relay.broker import Publisher
 from worker.relay.service import OutboxRelay
 
 HEARTBEAT = Path("/tmp/inventory-worker.heartbeat")
+HANDLERS: Sequence[Handler] = ()  # register consumers here as features add them
 
 
 def prune_expired_keys(database: Engine) -> None:
@@ -33,11 +37,18 @@ def is_healthy(heartbeat: Path) -> bool:
         return False
 
 
-def run(url: str, heartbeat: Path, stopping: Event, *, database: Engine) -> None:
+def run(
+    url: str, heartbeat: Path, stopping: Event, *, database: Engine,
+    handlers: Sequence[Handler] = HANDLERS,
+) -> None:
     heartbeat.unlink(missing_ok=True)
     connection = pika.BlockingConnection(pika.URLParameters(url))
     try:
         relay = OutboxRelay(database, Publisher(connection.channel()))
+        if handlers:
+            channel = connection.channel()
+            for handler in handlers:
+                consumers.start(channel, Consumer(database, handler), handler, stopping)
         last_cleanup_day = None
         while not stopping.is_set():
             connection.process_data_events(time_limit=1)

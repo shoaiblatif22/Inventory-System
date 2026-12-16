@@ -46,7 +46,7 @@ class Publisher:
             message_id=str(row.message_id),
             correlation_id=str(row.correlation_id) if row.correlation_id else None,
             timestamp=int(row.created_at.timestamp()),
-            headers={"organisation_id": str(row.organisation_id)},
+            headers={"organisation_id": str(row.organisation_id), "x-attempt": row.attempt},
         )
         body = json.dumps(row.payload)
         self._channel.basic_publish(row.exchange, row.routing_key, body, properties)
