@@ -25,10 +25,13 @@ jobs:
     if: >-
       github.event_name == 'issues' &&
       github.event.issue.author_association == 'OWNER' &&
-      contains(github.event.issue.labels.*.name, 'story') &&
+      (contains(github.event.issue.labels.*.name, 'story') ||
+       contains(github.event.issue.labels.*.name, 'type: story') ||
+       contains(github.event.issue.labels.*.name, 'type: chore')) &&
       !contains(github.event.issue.labels.*.name, 'agent:in-progress') &&
       !contains(github.event.issue.labels.*.name, 'agent:pr-open') &&
-      (github.event.action != 'labeled' || github.event.label.name == 'agent:triage')
+      ((github.event.action == 'opened' && contains(github.event.issue.labels.*.name, 'story')) ||
+       (github.event.action == 'labeled' && github.event.label.name == 'agent:triage'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
