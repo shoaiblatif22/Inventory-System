@@ -47,6 +47,14 @@ class ProductStore(Protocol):
         """Apply the delta only if the quantity stays at zero or above."""
         ...
 
+    def has_history(self, sku: str) -> bool | None:
+        """Lock the product until commit and say whether stock or sales records use it."""
+        ...
+
+    def delete(self, sku: str) -> None:
+        """Delete the product with its barcodes and quick keys."""
+        ...
+
 
 class ProductService:
     def __init__(self, store: ProductStore) -> None:
@@ -86,3 +94,16 @@ class ProductService:
             return product
         self.get(sku)  # ProductNotFoundError when the SKU isn't visible
         raise InsufficientStockError(sku)
+
+    def retire(self, sku: str) -> Product | None:
+        """Archive a product that has stock or sales history, otherwise delete it.
+
+        Returns the archived product, or None when it was deleted.
+        """
+        history = self._store.has_history(sku)
+        if history is None:
+            raise ProductNotFoundError(sku)
+        if history:
+            return self.update(sku, ProductChanges(archived=True))
+        self._store.delete(sku)
+        return None

@@ -35,7 +35,13 @@ Prices are in pence and include VAT. `POST /products` needs `sku`, `name` and
 unaffected. `PATCH /products/{sku}` edits `name`, `price_pence`, `vat_rate` or
 `archived`; sale lines keep the price and VAT rate they were sold at.
 `GET /products` accepts `sku`, `archived`, `limit` (1–200, default 50) and
-`offset`.
+`offset`. It lists active products, or archived ones with `archived=true`.
+
+`DELETE /products/{sku}` never loses history. A product with sale lines, stock
+movements or stock-take counts is archived and returned with `200`. A product
+with none of those is deleted with its barcodes and quick keys and returns
+`204`. Restore an archived product with `PATCH /products/{sku}` and
+`{"archived": false}`.
 
 ## Retrying POST requests
 

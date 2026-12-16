@@ -4,7 +4,7 @@ from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from app.modules.catalogue.service import NewProduct, Product, ProductChanges
 from app.modules.stock.service import (
@@ -48,7 +48,7 @@ def create_router(get_service: Callable[..., ProductService]) -> APIRouter:
     def list_products(
         service: Service,
         sku: Annotated[str | None, Query(description="Only the product with this exact SKU")] = None,
-        archived: Annotated[bool | None, Query(description="Filter by archived status")] = None,
+        archived: Annotated[bool, Query(description="List archived products instead of active ones")] = False,
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
         offset: Annotated[int, Query(ge=0)] = 0,
     ) -> list[Product]:
@@ -68,6 +68,25 @@ def create_router(get_service: Callable[..., ProductService]) -> APIRouter:
             return service.update(sku, changes)
         except ProductNotFoundError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found") from exc
+
+    @router.delete(
+        "/products/{sku}", response_model=Product,
+        responses={
+            200: {"description": "The product has stock or sales history, so it was archived"},
+            204: {"description": "The product had no history and was deleted"},
+            404: {"description": "Product not found"},
+        },
+    )
+    def retire_product(sku: str, service: Service) -> Product | Response:
+        """Archive a product with history, or delete it with its barcodes and quick keys.
+
+        Restore an archived product with PATCH {"archived": false}.
+        """
+        try:
+            archived = service.retire(sku)
+        except ProductNotFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found") from exc
+        return archived or Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @router.post("/products/{sku}/stock", response_model=Product)
     def adjust_stock(

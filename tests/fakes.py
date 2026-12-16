@@ -9,6 +9,7 @@ class InMemoryProductStore:
     def __init__(self, shop: UUID | None = None) -> None:
         self.shop = shop or uuid4()
         self._products: dict[str, Product] = {}
+        self.history: set[str] = set()
 
     def current_shop(self) -> UUID | None:
         return self.shop
@@ -44,3 +45,9 @@ class InMemoryProductStore:
             return None
         self._products[sku] = product.model_copy(update={"quantity": product.quantity + delta})
         return self._products[sku]
+
+    def has_history(self, sku: str) -> bool | None:
+        return None if sku not in self._products else sku in self.history
+
+    def delete(self, sku: str) -> None:
+        self._products.pop(sku, None)

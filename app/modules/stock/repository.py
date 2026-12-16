@@ -83,3 +83,17 @@ class ProductRepository:
             RETURNING {_COLUMNS}
         """), {"sku": sku, "delta": delta}).one_or_none()
         return None if row is None else _product(row)
+
+    def has_history(self, sku: str) -> bool | None:
+        # FOR UPDATE blocks new sale lines or movements for this product until commit.
+        history: bool | None = self._connection.execute(text("""
+            SELECT EXISTS (SELECT 1 FROM public.sale_lines l WHERE l.product_id = p.id)
+                OR EXISTS (SELECT 1 FROM public.stock_movements m WHERE m.product_id = p.id)
+                OR EXISTS (SELECT 1 FROM public.stock_take_counts c WHERE c.product_id = p.id)
+            FROM public.products p WHERE p.sku = :sku
+            FOR UPDATE OF p
+        """), {"sku": sku}).scalar_one_or_none()
+        return history
+
+    def delete(self, sku: str) -> None:
+        self._connection.execute(text("DELETE FROM public.products WHERE sku = :sku"), {"sku": sku})
