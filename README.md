@@ -106,7 +106,14 @@ SCHEMA_TEST_DATABASE_URL=postgresql+psycopg://postgres:local-postgres@localhost:
 
 The integration tests include the 63 schema behaviour checks, run against disposable
 PostgreSQL 18 databases at Alembic head. Without `SCHEMA_TEST_DATABASE_URL` the database
-tests are skipped. CI runs the same tests against a PostgreSQL 18 service container.
+tests are skipped. CI runs the same tests against a PostgreSQL 18 container.
+
+## CI/CD
+
+`.github/workflows/ci-cd.yml` calls the shared Toolkit template (build, test, Docker build,
+Docker push). Every push and PR is built and tested and its image is built. On `main` the
+image push to `ghcr.io/shoaiblatif22/inventory-system` waits for a manual approval in the
+`registry` environment (the run shows **Review deployments**).
 
 ## Repository layout
 
