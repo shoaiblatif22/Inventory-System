@@ -1,8 +1,10 @@
 """Catalogue data models and errors, shared by the catalogue service and repository."""
 
+from decimal import Decimal
 from enum import StrEnum
+from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class VatRate(StrEnum):
@@ -84,3 +86,68 @@ class BarcodeInUseError(Exception):
 
 class UnknownBarcodeError(KeyError):
     """No visible product has this barcode."""
+
+
+class ImportStatus(StrEnum):
+    PENDING = "pending"
+    DONE = "done"
+    FAILED = "failed"
+
+
+class RejectedRow(BaseModel):
+    """A CSV row that was not imported. `line` counts the header as line 1."""
+
+    line: int
+    reason: str
+
+
+class ProductImport(BaseModel):
+    """Progress and outcome of a CSV product import."""
+
+    id: UUID
+    status: ImportStatus
+    created: int = 0
+    updated: int = 0
+    unchanged: int = 0
+    rejected: list[RejectedRow] = Field(default_factory=list)
+    error: str | None = None
+
+
+class ImportRow(BaseModel):
+    """One CSV row, blank cells left out. `price` is in pounds with VAT, e.g. 1.25 or £1.25."""
+
+    model_config = ConfigDict(frozen=True, str_strip_whitespace=True)
+
+    sku: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    price: Decimal = Field(ge=0, decimal_places=2)
+    vat_rate: VatRate = VatRate.STANDARD
+    barcode: str | None = Field(default=None, max_length=64, pattern=r"^\S+$")
+
+    @field_validator("price", mode="before")
+    @classmethod
+    def _drop_pound_sign(cls, value: object) -> object:
+        return value.strip().removeprefix("£") if isinstance(value, str) else value
+
+    def product(self) -> NewProduct:
+        return NewProduct(
+            sku=self.sku, name=self.name, price_pence=int(self.price * 100), vat_rate=self.vat_rate,
+        )
+
+
+class UnknownImportError(KeyError):
+    """No import in this shop has this ID."""
+
+
+class ShopRequiredError(PermissionError):
+    """No shop is visible to this request."""
+
+
+class InvalidImportError(ValueError):
+    """The upload cannot be imported at all, e.g. a required column is missing."""
+
+
+class UpsertResult(StrEnum):
+    CREATED = "created"
+    UPDATED = "updated"
+    UNCHANGED = "unchanged"

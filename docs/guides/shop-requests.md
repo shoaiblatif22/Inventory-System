@@ -62,10 +62,34 @@ the barcode's `units_per_scan`, or `404` with `Unknown barcode`. Archived
 products are still found, with `product.archived` set, so the caller decides
 whether to sell them.
 
+## Importing products from CSV
+
+`POST /products/imports` takes a UTF-8 CSV file (up to 5 MB) as the request body
+with `Content-Type: text/csv`, and returns `202` with the import's `id` straight
+away. The worker then imports it in the background.
+
+```sh
+curl -H "X-Organisation-ID: $shop_id" -H "Content-Type: text/csv" \
+  --data-binary @products.csv http://localhost:8000/products/imports
+```
+
+The header row needs `sku`, `name` and `price` (pounds with VAT, such as `1.25`
+or `£1.25`); `vat_rate` and `barcode` are optional. Header case and spaces don't
+matter, so `VAT rate` works. A missing column returns `422` before anything is
+queued. Rows with a SKU that already exists update its name, price and VAT rate,
+so uploading the same file twice is safe.
+
+`GET /products/imports/{id}` shows `status` (`pending`, `done` or `failed`) and
+how many products were `created`, `updated` or `unchanged`. `rejected` lists
+each row that was skipped, with its line number (the header is line 1) and
+reason: a bad value, a SKU repeated in the file, or a barcode that is already
+on another product.
+
 ## Retrying POST requests
 
 Send an optional `Idempotency-Key` header (1–255 characters) on `POST /products`,
-`POST /products/{sku}/stock` or `POST /products/{sku}/barcodes`. Generate a new key for each intended operation.
+`POST /products/{sku}/stock`, `POST /products/{sku}/barcodes` or
+`POST /products/imports`. Generate a new key for each intended operation.
 If the connection drops, resend the same key, path, and exact request body. The
 API replays the original status and JSON body, waiting for the original
 transaction if needed. Reusing a key in the same shop with a different path or

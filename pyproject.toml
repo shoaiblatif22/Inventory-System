@@ -52,6 +52,7 @@ protected_modules = ["app.modules.catalogue"]
 allowed_importers = [
     "app.modules.catalogue", "app.modules.catalogue.**",
     "app.__main__",  # wires repository -> service -> controller
+    "worker.handlers.**",  # wires repository -> service for background jobs
 ]
 ignore_imports = ["** -> app.modules.catalogue.service"]
 unmatched_ignore_imports_alerting = "none"

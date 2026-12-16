@@ -12,6 +12,7 @@ erDiagram
     ORGANISATIONS ||--o{ OUTBOX : produces
     ORGANISATIONS ||--o{ INBOX : processes
     ORGANISATIONS ||--o{ ACCOUNTING_CONNECTIONS : configures
+    ORGANISATIONS ||--o{ PRODUCT_IMPORTS : uploads
     PRODUCTS ||--o{ PRODUCT_IDENTIFIERS : has
     PRODUCTS ||--o| QUICK_KEYS : has
     SALES ||--o{ SALE_LINES : contains
@@ -34,13 +35,19 @@ erDiagram
         timestamptz published_at "set after broker confirm"
         integer attempt "consumer retry number"
     }
+    PRODUCT_IMPORTS {
+        uuid id PK
+        text status "pending, done or failed"
+        text source "the uploaded CSV"
+        jsonb rejected "line and reason per rejected row"
+    }
     INBOX {
         text consumer PK
         uuid message_id PK "one row per consumer and message"
     }
 ```
 
-The 15 application tables live in `public`. Foreign keys between tenant-owned
+The 16 application tables live in `public`. Foreign keys between tenant-owned
 rows include `organisation_id`, and all application tables enforce row-level
 security for the runtime roles. Set the tenant at the start of a transaction
 using `SELECT set_config('app.organisation_id', '<uuid>', true)`. Without a tenant,
