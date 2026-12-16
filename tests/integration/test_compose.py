@@ -6,34 +6,51 @@ import os
 import shutil
 import subprocess
 from pathlib import Path, PurePosixPath
+from time import monotonic
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
+STARTUP_BUDGET = 120
+
+
+def docker(*args: str, timeout: int = 30) -> str:
+    result = subprocess.run(
+        ["docker", *args], cwd=ROOT, check=False, capture_output=True, text=True, timeout=timeout
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout.strip()
 
 
 def test_compose_starts_healthy_services_and_runs_tests():
-    if shutil.which("docker") is None and os.environ.get("GITHUB_ACTIONS") != "true":
-        pytest.skip("Compose smoke test requires Docker on the host")
+    if os.environ.get("INVENTORY_COMPOSE_SMOKE_RUNNER") != "1":
+        if shutil.which("docker") is None and os.environ.get("GITHUB_ACTIONS") != "true":
+            pytest.skip("Compose smoke test requires Docker")
+        # Use the same Docker-only entry point as a developer following the README.
+        print(docker(
+            "compose", "-f", "docker/compose-smoke.yaml", "run", "--build", "--rm", "smoke",
+            timeout=600,
+        ))
+        return
 
+    assert not docker("image", "ls", "-aq"), "the smoke test requires an empty image cache"
     project = f"inventory-smoke-{uuid4().hex[:12]}"
 
     def compose(*args: str, timeout: int = 30) -> str:
-        result = subprocess.run(
-            ["docker", "compose", "-p", project, *args],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
-        return result.stdout.strip()
+        return docker("compose", "-p", project, *args, timeout=timeout)
 
     try:
-        compose("up", "--wait", "--wait-timeout", "120", timeout=120)
+        started = monotonic()
+        try:
+            compose("up", "--wait", "--wait-timeout", str(STARTUP_BUDGET), timeout=STARTUP_BUDGET)
+        except subprocess.TimeoutExpired as exc:
+            output = ((exc.stdout or b"") + (exc.stderr or b"")).decode(errors="replace")
+            pytest.fail(f"Cold Compose startup exceeded {STARTUP_BUDGET}s:\n{output}")
+        elapsed = monotonic() - started
+        assert elapsed <= STARTUP_BUDGET, f"Cold Compose startup took {elapsed:.1f}s"
+        print(f"Cold Compose startup (including pulls and build): {elapsed:.1f}s")
         with urlopen("http://127.0.0.1:8000/health", timeout=5) as response:
             assert response.status == 200
             assert json.load(response) == {"status": "ok"}
@@ -49,9 +66,7 @@ def test_compose_starts_healthy_services_and_runs_tests():
 
         for service in ("api", "worker", "postgres", "rabbitmq"):
             container_id = compose("ps", "-q", service)
-            info = subprocess.check_output(
-                ["docker", "inspect", container_id], text=True, timeout=10
-            )
+            info = docker("inspect", container_id, timeout=10)
             [container] = json.loads(info)
             assert container["State"]["Health"]["Status"] == "healthy", service
             if service == "postgres":
@@ -91,8 +106,10 @@ def test_compose_starts_healthy_services_and_runs_tests():
             )
             assert json.loads(result) == [role, can_insert]
 
-        # Same Docker-only command documented for developers. The test container
-        # has no Docker CLI or socket, so it runs the suite without nesting Compose.
-        compose("run", "--rm", "--no-deps", "api", "pytest", "-q", timeout=120)
+        # Run the rest of the suite; the smoke test is already running here.
+        print(compose(
+            "run", "--rm", "--no-deps", "api", "pytest", "-q",
+            "--ignore=tests/integration/test_compose.py", timeout=120,
+        ))
     finally:
         compose("down", "--volumes", "--remove-orphans", timeout=60)

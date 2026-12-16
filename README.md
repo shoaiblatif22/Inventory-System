@@ -29,7 +29,8 @@ docker compose up --wait --wait-timeout 120
 curl --fail http://localhost:8000/health
 ```
 
-Allow extra time for the first image download and build. `GET /health` returns
+The startup target is two minutes, including image downloads and the local
+build. The smoke test below measures the full cold start. `GET /health` returns
 HTTP 200 with `{"status":"ok"}` when the API process is responding. Compose
 also checks database access with each service's own login; `/health` itself
 remains a liveness check. Interactive OpenAPI docs are at `/docs` and the
@@ -41,21 +42,23 @@ next start.
 
 ## Run the tests
 
-No local Python, PostgreSQL, or RabbitMQ setup is needed. From a fresh checkout
-(or after changing Python files), build the image and run the tests in it:
+With Docker running, run the full suite from the repository root. You do not
+need Python, PostgreSQL, RabbitMQ, or a running development stack:
 
 ```sh
-docker compose build api
-docker compose run --rm --no-deps api pytest -q
+docker compose -f docker/compose-smoke.yaml run --build --rm smoke
 ```
 
-The Docker-only test command runs the Python suite without needing to start the
-stack. The separate Compose smoke test runs from the host in CI: it starts a
-fresh Compose project, calls `/health` and the RabbitMQ management API, checks
-the volume, migration and database logins, and runs the containerized suite.
-If you already have the Python development dependencies installed locally, run
-`pytest tests/integration/test_compose.py` with Docker running and ports 8000 and
-15672 free to repeat that check.
+This is the same smoke-test command used by CI. The runner starts a private,
+empty Docker daemon in a privileged Linux container (so your Docker installation
+must allow privileged containers). It does not mount the host Docker socket or
+use your local stack's ports or volumes. Run it only from a trusted checkout.
+
+The runner's own setup is outside the startup measurement. Inside it, the test
+gives `docker compose up --wait` 120 seconds from invocation, including the
+Postgres and RabbitMQ image pulls and the application build. It reports the
+elapsed time, calls `/health` and the RabbitMQ management API, checks the volume,
+migration and separate database logins, and runs the rest of the Python suite.
 
 ## Repository layout
 
