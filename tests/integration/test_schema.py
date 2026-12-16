@@ -1,18 +1,13 @@
 """The 63 design checks against a disposable PostgreSQL 18 database at Alembic head."""
 
 import os
-import subprocess
-import sys
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from threading import Event
 from time import monotonic, sleep
 from uuid import UUID, uuid4
 
-import psycopg
 import pytest
 from alembic import command
-from alembic.config import Config
 from alembic.script import ScriptDirectory
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -24,9 +19,9 @@ from sqlalchemy.exc import DBAPIError
 from app.__main__ import app
 from app.modules.stock.repository import ProductRepository
 from app.platform.shop_session import ShopConnection, _runtime_engine
+from tests.integration.database import config, connect, upgrade_head
 from worker.__main__ import prune_expired_keys
 
-ROOT = Path(__file__).resolve().parents[2]
 SHOP = "SELECT set_config('app.organisation_id', %s, true)"
 RELAY = (
     "SELECT id FROM outbox WHERE published_at IS NULL AND available_at <= now() "
@@ -37,54 +32,6 @@ LINE_SQL = (
     "quantity, unit_price_pence, vat_rate_code, vat_rate_bp, entry_id) "
     "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
 )
-
-
-def config():
-    return Config(str(ROOT / "alembic.ini"))
-
-
-@pytest.fixture
-def cluster():
-    url = os.environ.get("SCHEMA_TEST_DATABASE_URL")
-    if not url:
-        if os.environ.get("SCHEMA_TEST_REQUIRED") == "1":
-            pytest.fail("SCHEMA_TEST_DATABASE_URL is required (SCHEMA_TEST_REQUIRED=1)")
-        pytest.skip("Set SCHEMA_TEST_DATABASE_URL to a PostgreSQL 18 admin URL")
-    return make_url(url)
-
-
-def connect(url, **kwargs):
-    return psycopg.connect(
-        **url.translate_connect_args(username="user", database="dbname"), **url.query, **kwargs
-    )
-
-
-@pytest.fixture
-def empty_db(cluster, monkeypatch):
-    name = f"schema_test_{uuid4().hex}"
-    with connect(cluster, autocommit=True) as admin:
-        assert admin.info.server_version // 10000 == 18
-        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
-        url = cluster.set(database=name)
-        monkeypatch.setenv("DATABASE_URL", url.render_as_string(hide_password=False))
-        try:
-            yield url
-        finally:
-            admin.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(name)))
-
-
-def upgrade_head():
-    result = subprocess.run(
-        [sys.executable, "-m", "alembic", "upgrade", "head"],
-        cwd=ROOT, check=False, capture_output=True, text=True, timeout=30,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-
-
-@pytest.fixture
-def migrated_db(empty_db):
-    upgrade_head()
-    return empty_db
 
 
 @pytest.fixture

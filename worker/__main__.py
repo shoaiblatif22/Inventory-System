@@ -1,4 +1,4 @@
-"""Maintain the RabbitMQ connection and run nightly database maintenance."""
+"""Relay outbox messages to RabbitMQ and run nightly database maintenance."""
 
 import argparse
 import signal
@@ -11,6 +11,8 @@ import pika
 from sqlalchemy import Engine, create_engine, text
 
 from worker.config import load_settings
+from worker.relay.broker import Publisher
+from worker.relay.service import OutboxRelay
 
 HEARTBEAT = Path("/tmp/inventory-worker.heartbeat")
 
@@ -35,9 +37,11 @@ def run(url: str, heartbeat: Path, stopping: Event, *, database: Engine) -> None
     heartbeat.unlink(missing_ok=True)
     connection = pika.BlockingConnection(pika.URLParameters(url))
     try:
+        relay = OutboxRelay(database, Publisher(connection.channel()))
         last_cleanup_day = None
         while not stopping.is_set():
             connection.process_data_events(time_limit=1)
+            relay.drain()
             today = _utc_day()
             if last_cleanup_day is None or today > last_cleanup_day:
                 prune_expired_keys(database)
