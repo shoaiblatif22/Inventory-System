@@ -58,6 +58,10 @@ jobs:
       group: agent-pipeline-build
       cancel-in-progress: false
     timeout-minutes: 120
+    # Runs started by issue events only get read-only cache access by default, so the
+    # checkpoint save was denied. Only the pipeline's own checkpoint file is cached here,
+    # and only collaborators can trigger this job (labels, merges, schedule).
+    cache-mode: write
     # Same database as CI, so the agents' integration tests run against PostgreSQL
     # instead of skipping (the validator rejects skipped evidence).
     services:
