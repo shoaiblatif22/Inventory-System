@@ -22,8 +22,8 @@ runs `alembic upgrade head` to install the 15-table tenant schema before startin
 those services. For an existing volume or a staging/RDS database, see the
 [role bootstrap and upgrade instructions](migrations/README.md). PostgreSQL 18
 stores its data in a named volume mounted at `/var/lib/postgresql`. Products
-are stored in PostgreSQL and isolated by shop. The worker maintains its RabbitMQ
-connection and runs nightly idempotency-key cleanup.
+are stored in PostgreSQL and isolated by shop. The worker relays outbox messages to
+RabbitMQ and runs nightly idempotency-key cleanup.
 
 For a background start that waits for the services to be healthy:
 
@@ -93,20 +93,47 @@ The worker deletes keys at least 24 hours old at startup and at midnight UTC.
 After deletion a key no longer protects against duplicate work. Without a key,
 POST requests behave as before. Scans use `entry_id` instead of this header.
 
+## Events and jobs (transactional outbox)
+
+Code that needs to announce an event or start a background job calls
+`app.platform.outbox.add_to_outbox(connection, OutboxMessage(...))` on the request's shop
+connection. The message is saved in `outbox` in the same transaction as the change, so a
+rolled-back change sends nothing. `exchange` is `events` (topic exchange, publish/subscribe)
+or `jobs` (direct exchange, one work queue per routing key). Set `available_at` to delay a
+message.
+
+The worker's relay checks for due rows every second. It locks them with
+`FOR UPDATE SKIP LOCKED`, so several workers never send the same row, publishes with
+publisher confirms, and sets `published_at` only after RabbitMQ confirms. If RabbitMQ is
+down the rows stay unpublished (`publish_attempts` counts failures), the worker exits and
+Compose restarts it, and the rows are sent once the broker is back. Delivery is at least
+once: consumers deduplicate by the AMQP `message_id` using the `inbox` table. Each message
+carries the shop in its `organisation_id` header.
+
+Consumers declare quorum queues with `worker.relay.broker.declare_queue`. Their dead
+letters go to the `dead-letter` exchange and queue, including messages that exceed
+RabbitMQ's default limit of 20 redeliveries.
+
 ## Run the tests
 
 ```sh
 pip install -e ".[dev]"
 pytest tests/unit -q
-docker compose up -d postgres
+docker compose up -d postgres rabbitmq
 for f in docker/postgres/*.sql; do docker compose exec -T postgres psql -U postgres -d inventory -f - < "$f"; done
 SCHEMA_TEST_DATABASE_URL=postgresql+psycopg://postgres:local-postgres@localhost:5432/inventory \
+RABBITMQ_TEST_URL=amqp://inventory:local-rabbitmq@localhost:5672/%2F \
+RABBITMQ_TEST_CONTAINER=$(docker compose ps -q rabbitmq) \
   pytest tests/integration -q
 ```
 
+The outbox relay tests publish to real RabbitMQ. One of them stops and restarts the
+`RABBITMQ_TEST_CONTAINER` container to simulate an outage; without that variable it is
+skipped.
+
 The integration tests include the 63 schema behaviour checks, run against disposable
 PostgreSQL 18 databases at Alembic head. Without `SCHEMA_TEST_DATABASE_URL` the database
-tests are skipped. CI runs the same tests against a PostgreSQL 18 container.
+tests are skipped. CI runs the same tests against PostgreSQL 18 and RabbitMQ 4 containers.
 
 ## CI/CD
 
@@ -128,6 +155,8 @@ image push to `ghcr.io/shoaiblatif22/inventory-system` waits for a manual approv
   Calls go controller -> service -> repository. Today: `catalogue` (product model) and
   `stock` (product and stock endpoints, rules and storage).
 - `worker/`: background worker (`python -m worker`), with its settings in `worker/config.py`.
+  `worker/relay/` is the outbox relay: `repository.py` (outbox rows), `broker.py` (RabbitMQ
+  topology and confirmed publishing) and `service.py` (the relay).
 - `migrations/`: Alembic migrations. See the [database diagram](docs/database.md)
   and [schema snapshot](schema.sql).
 - `tests/`: unit and integration tests.

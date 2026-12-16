@@ -60,6 +60,8 @@ def test_worker_prunes_on_startup_and_once_per_utc_day(tmp_path: Path, monkeypat
     monkeypatch.setattr(worker.pika, "BlockingConnection", Mock(return_value=connection))
     day = Mock(side_effect=[10, 10, 11, 11])
     monkeypatch.setattr(worker, "_utc_day", day)
+    relay = Mock()
+    monkeypatch.setattr(worker, "OutboxRelay", Mock(return_value=relay))
     database = MagicMock()
 
     # Stop on the fourth event-loop iteration.
@@ -70,6 +72,7 @@ def test_worker_prunes_on_startup_and_once_per_utc_day(tmp_path: Path, monkeypat
     connection.process_data_events.side_effect = process_data_events
     worker.run("amqp://localhost", tmp_path / "heartbeat", stopping, database=database)
 
+    assert relay.drain.call_count == 4
     assert database.begin.call_count == 2
     execute = database.begin.return_value.__enter__.return_value.execute
     assert [str(call.args[0]) for call in execute.call_args_list] == [
