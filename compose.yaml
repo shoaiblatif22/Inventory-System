@@ -2,7 +2,7 @@
 x-inventory: &inventory
   image: inventory-local
   build: .
-  pull_policy: never
+  pull_policy: build  # rebuild on every `up`, so the stack never runs a stale image
 
 services:
   postgres:
