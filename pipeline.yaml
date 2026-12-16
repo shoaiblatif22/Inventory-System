@@ -1,13 +1,13 @@
 # Agent pipeline config. See Toolkit: ai/agent_pipeline/README.md
 base_branch: main
 models:
-  ticket: anthropic:claude-haiku-5-5
-  coding: anthropic:claude-sonnet-5-5
-  integration: anthropic:claude-sonnet-5-5
-  validation: anthropic:claude-sonnet-5-5   # step up to anthropic:claude-opus-5-5 if weak PRs get through
+  ticket: openai:gpt-6-luna
+  coding: openai:gpt-6.2-sol
+  integration: openai:gpt-6.2-sol
+  validation: openai:gpt-6.2-sol
 reasoning:
-  default: medium   # every agent; override per agent, e.g. validation: high
-  ticket: low
+  default: low      # ticket, integration and validation
+  coding: medium
 # The backlog uses type labels; any of these plus agent:ready can be built.
 story_labels: ["type: story", "type: chore", "story"]
 
