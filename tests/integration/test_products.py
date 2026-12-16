@@ -1,6 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from app import main
 from app.main import app, get_product_repository
 from app.products import ProductRepository
 
@@ -11,6 +12,33 @@ def client(monkeypatch):
     monkeypatch.setitem(app.dependency_overrides, get_product_repository, lambda: repository)
     with TestClient(app) as client:
         yield client
+
+
+def test_product_lifecycle_uses_shared_repository_without_dependency_override(monkeypatch):
+    monkeypatch.setattr(main, "_product_repository", ProductRepository())
+    product = {"sku": "ABC-1", "name": "Widget", "quantity": 0}
+    updated = {**product, "quantity": 5}
+
+    with TestClient(app) as client:
+        response = client.get("/products")
+        assert response.status_code == 200
+        assert response.json() == []
+
+        response = client.post("/products", json={"sku": "ABC-1", "name": "Widget"})
+        assert response.status_code == 201
+        assert response.json() == product
+
+        response = client.post("/products/ABC-1/stock", json={"delta": 5})
+        assert response.status_code == 200
+        assert response.json() == updated
+
+        response = client.get("/products/ABC-1")
+        assert response.status_code == 200
+        assert response.json() == updated
+
+        response = client.get("/products")
+        assert response.status_code == 200
+        assert response.json() == [updated]
 
 
 def test_create_product_returns_201_and_product(client):
