@@ -37,10 +37,29 @@ unaffected. `PATCH /products/{sku}` edits `name`, `price_pence`, `vat_rate` or
 `GET /products` accepts `sku`, `archived`, `limit` (1–200, default 50) and
 `offset`.
 
+## Barcodes
+
+A product can have any number of barcodes. `POST /products/{sku}/barcodes`
+takes `value` (no spaces, up to 64 characters), `kind` (`gtin`, `internal` or
+`supplier`, default `gtin`) and `units_per_scan` (a positive whole number,
+default 1). Give a case barcode `units_per_scan: 12` so one scan counts twelve
+units. Barcodes are unique within a shop: adding one that another product
+already has returns `409` with that product's name in
+`detail.product_name`. Other shops can use the same barcode.
+
+`GET /products/{sku}/barcodes` lists a product's barcodes and
+`DELETE /products/{sku}/barcodes/{barcode}` removes one (`204`, or `404` if the
+product does not have it).
+
+Scanners call `GET /products/by-barcode/{barcode}`. It returns the product and
+the barcode's `units_per_scan`, or `404` with `Unknown barcode`. Archived
+products are still found, with `product.archived` set, so the caller decides
+whether to sell them.
+
 ## Retrying POST requests
 
-Send an optional `Idempotency-Key` header (1–255 characters) on `POST /products`
-or `POST /products/{sku}/stock`. Generate a new key for each intended operation.
+Send an optional `Idempotency-Key` header (1–255 characters) on `POST /products`,
+`POST /products/{sku}/stock` or `POST /products/{sku}/barcodes`. Generate a new key for each intended operation.
 If the connection drops, resend the same key, path, and exact request body. The
 API replays the original status and JSON body, waiting for the original
 transaction if needed. Reusing a key in the same shop with a different path or

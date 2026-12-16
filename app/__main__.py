@@ -7,6 +7,9 @@ import uvicorn
 from fastapi import FastAPI
 
 from app.config import load_settings
+from app.modules.catalogue import controller as catalogue_controller
+from app.modules.catalogue.repository import BarcodeRepository
+from app.modules.catalogue.service import BarcodeService
 from app.modules.stock import controller as stock_controller
 from app.modules.stock.repository import ProductRepository
 from app.modules.stock.service import ProductService
@@ -19,10 +22,15 @@ def product_service(connection: ShopConnection) -> ProductService:
     return ProductService(ProductRepository(connection))
 
 
+def barcode_service(connection: ShopConnection) -> BarcodeService:
+    return BarcodeService(BarcodeRepository(connection))
+
+
 def create_app() -> FastAPI:
     api = FastAPI(title="Inventory System")
     api.middleware("http")(correlation_middleware)
     api.include_router(platform_router)
+    api.include_router(catalogue_controller.create_router(barcode_service))
     api.include_router(stock_controller.create_router(product_service))
     return api
 
