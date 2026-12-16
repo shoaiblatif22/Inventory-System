@@ -595,6 +595,28 @@ def test_product_routes_use_shop_sessions(api_shop_database, monkeypatch):
             _runtime_engine(admin_url).dispose()
 
 
+def test_product_list_paginates_and_filters_in_postgres(api_shop_database, monkeypatch):
+    org_a, _, _, _, _ = api_shop_database
+    monkeypatch.setenv("APP_ENV", "development")
+    shop = {"X-Organisation-ID": str(org_a)}
+    with TestClient(app) as client:
+        for sku in ("P-1", "P-2", "P-3"):
+            body = {"sku": sku, "name": "Item", "price_pence": 100}
+            assert client.post("/products", headers=shop, json=body).status_code == 201
+        archived = client.patch("/products/P-2", headers=shop, json={"archived": True})
+        assert archived.json()["archived"] is True
+
+        def skus(**params):
+            response = client.get("/products", headers=shop, params=params)
+            return [row["sku"] for row in response.json()]
+
+        assert skus(sku="P-1") == ["P-1"]
+        assert skus(archived=True) == ["P-2"]
+        assert "P-2" not in skus(archived=False)
+        assert skus(sku="P-1", limit=1) == ["P-1"]
+        assert skus(archived=True, limit=1, offset=1) == []
+
+
 def test_keyed_product_create_waits_for_in_flight_request(api_shop_database, monkeypatch):
     shop, _, login, _, admin_url = api_shop_database
     monkeypatch.setenv("APP_ENV", "development")
