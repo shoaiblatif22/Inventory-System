@@ -595,6 +595,39 @@ def test_product_routes_use_shop_sessions(api_shop_database, monkeypatch):
             _runtime_engine(admin_url).dispose()
 
 
+def test_same_sku_can_be_created_in_another_shop(api_shop_database, monkeypatch):
+    org_a, org_b, _, _, _ = api_shop_database
+    monkeypatch.setenv("APP_ENV", "development")
+    product = {"sku": "SHARED", "name": "Shared", "price_pence": 100}
+    with TestClient(app) as client:
+        first = client.post("/products", headers={"X-Organisation-ID": str(org_a)}, json=product)
+        second = client.post("/products", headers={"X-Organisation-ID": str(org_b)}, json=product)
+        repeat = client.post("/products", headers={"X-Organisation-ID": str(org_a)}, json=product)
+
+    assert (first.status_code, second.status_code, repeat.status_code) == (201, 201, 409)
+
+
+def test_price_change_keeps_price_on_past_sale_lines(api_shop_database, monkeypatch):
+    org_a, _, _, _, admin_url = api_shop_database
+    monkeypatch.setenv("APP_ENV", "development")
+    shop = {"X-Organisation-ID": str(org_a)}
+    with TestClient(app) as client:
+        body = {"sku": "SOLD", "name": "Sold item", "price_pence": 100}
+        assert client.post("/products", headers=shop, json=body).status_code == 201
+        with connect(make_url(admin_url)) as admin:
+            product_id = one(admin, "SELECT id FROM products WHERE sku = 'SOLD' AND organisation_id = %s",
+                             (org_a,))
+            sale = one(admin, "INSERT INTO sales (organisation_id) VALUES (%s) RETURNING id", (org_a,))
+            sale_line(admin, org_a, sale, product_id, price=100)
+            admin.commit()
+
+            changed = client.patch("/products/SOLD", headers=shop, json={"price_pence": 250})
+
+            assert changed.json()["price_pence"] == 250
+            assert one(admin, "SELECT unit_price_pence FROM sale_lines WHERE product_id = %s",
+                       (product_id,)) == 100
+
+
 def test_product_list_paginates_and_filters_in_postgres(api_shop_database, monkeypatch):
     org_a, _, _, _, _ = api_shop_database
     monkeypatch.setenv("APP_ENV", "development")
