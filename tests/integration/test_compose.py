@@ -5,7 +5,7 @@ import json
 import os
 import shutil
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
@@ -60,6 +60,14 @@ def test_compose_starts_healthy_services_and_runs_tests():
                     mount["Type"] == "volume" and mount["Destination"] == "/var/lib/postgresql"
                     for mount in container["Mounts"]
                 )
+
+        postgres_details = compose(
+            "exec", "-T", "postgres", "psql", "-U", "postgres", "-d", "inventory", "-Atc",
+            "SELECT current_setting('server_version_num'), current_setting('data_directory')",
+        )
+        server_version, data_directory = postgres_details.split("|")
+        assert int(server_version) // 10000 == 18
+        assert PurePosixPath("/var/lib/postgresql") in PurePosixPath(data_directory).parents
 
         revision = compose(
             "exec", "-T", "postgres", "psql", "-U", "postgres", "-d", "inventory", "-Atc",
