@@ -4,9 +4,9 @@ Inventory management API for small and medium businesses.
 
 ## Get started
 
-Use Python 3.13 for development. The package remains installable on Python 3.12
-for the existing CI runner. The stack is FastAPI, Pydantic v2 and SQLAlchemy 2;
-the current inventory store is in-memory and does not require a database.
+Development and CI use Python 3.13. The stack is FastAPI, Pydantic v2 and
+SQLAlchemy 2; the current inventory store is in-memory and does not require a
+database.
 
 ```sh
 python -m pip install -e '.[dev]'
@@ -42,8 +42,8 @@ lint-imports
 pytest
 ```
 
-The existing CI unit-test step runs the import-linter contracts on the checkout.
-It also runs them against temporary copies: a till import of `stock.service`
+CI runs Ruff, mypy, and import-linter directly. The unit-test step also checks
+the import contracts against temporary copies: a till import of `stock.service`
 passes, while a till import of `stock._inventory` fails. To reproduce the latter
 on a throwaway branch, add `from app.modules.stock import _inventory` to a new
 Python file under `app/modules/till/` and run `lint-imports` or `pytest tests/unit`.

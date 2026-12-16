@@ -16,7 +16,8 @@ Keep the features in separate Python packages in one application. The API and
 background worker can call a feature through `app.modules.<feature>.service`.
 Keep persistence, implementation and package initializers private. `app/main.py`
 composes the HTTP application; `app/platform` holds shared infrastructure.
-Import-linter checks the feature boundaries as part of the CI unit-test suite.
+CI runs import-linter on the checkout. The unit-test suite also verifies that
+import-linter rejects deliberately broken imports in temporary copies.
 
 Stock is the sole owner of writes to `stock_movements` and `quantity_on_hand`.
 Other features request stock changes through the stock service. Today, that
