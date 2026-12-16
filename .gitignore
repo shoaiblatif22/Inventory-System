@@ -3,4 +3,6 @@ __pycache__/
 .venv/
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
+.import_linter_cache/
 .agent-work/

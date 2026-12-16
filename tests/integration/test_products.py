@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 
 from app import main
 from app.main import app, get_product_repository
-from app.products import ProductRepository
+from app.modules.stock.service import ProductRepository
 
 
 @pytest.fixture

@@ -1,20 +1,8 @@
-"""Product models and in-memory inventory storage."""
+"""Stock-owned in-memory inventory storage."""
 
 from threading import Lock
 
-from pydantic import BaseModel, ConfigDict, Field
-
-
-class Product(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    sku: str = Field(min_length=1)
-    name: str = Field(min_length=1)
-    quantity: int = Field(default=0, strict=True, ge=0)
-
-
-class StockAdjustment(BaseModel):
-    delta: int = Field(strict=True)
+from app.modules.catalogue.service import Product
 
 
 class DuplicateSKUError(Exception):
@@ -26,6 +14,8 @@ class InsufficientStockError(Exception):
 
 
 class ProductRepository:
+    """Own product snapshots, including all initial and subsequent balance writes."""
+
     def __init__(self) -> None:
         self._products: dict[str, Product] = {}
         self._lock = Lock()

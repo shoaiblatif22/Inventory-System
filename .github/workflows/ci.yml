@@ -12,8 +12,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.13"
       - run: pip install -e ".[dev]"
       - run: ruff check .
+      - run: mypy
+      - run: lint-imports
       - run: pytest tests/unit -q
       - run: pytest tests/integration -q

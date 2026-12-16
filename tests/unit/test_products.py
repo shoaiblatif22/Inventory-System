@@ -1,10 +1,10 @@
 import pytest
 from pydantic import ValidationError
 
-from app.products import (
+from app.modules.catalogue.service import Product
+from app.modules.stock.service import (
     DuplicateSKUError,
     InsufficientStockError,
-    Product,
     ProductRepository,
 )
 
@@ -20,6 +20,15 @@ def test_create_and_get_product_with_default_quantity(repository):
     assert repository.create(product) == product
     assert repository.get("ABC-1") == product
     assert product.quantity == 0
+
+
+def test_product_snapshot_cannot_write_quantity_outside_stock_service(repository):
+    snapshot = repository.create(Product(sku="ABC-1", name="Widget", quantity=5))
+
+    with pytest.raises(ValidationError, match="Instance is frozen"):
+        snapshot.quantity = 8
+
+    assert repository.get("ABC-1").quantity == 5
 
 
 def test_duplicate_sku_does_not_replace_product(repository):
