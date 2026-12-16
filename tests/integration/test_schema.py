@@ -744,3 +744,79 @@ def test_worker_prunes_only_expired_keys_across_shops(shops, migrated_db):
     finally:
         database.dispose()
     assert admin.execute("SELECT key FROM idempotency_keys").fetchall() == [("fresh",)]
+
+
+def test_deleting_product_with_history_archives_it_and_restore_brings_it_back(
+    api_shop_database, monkeypatch,
+):
+    org_a, _, _, _, admin_url = api_shop_database
+    monkeypatch.setenv("APP_ENV", "development")
+    shop = {"X-Organisation-ID": str(org_a)}
+    with TestClient(app) as client:
+        client.post("/products", headers=shop, json={"sku": "MOVED", "name": "Moved", "price_pence": 100})
+        with connect(make_url(admin_url)) as admin:
+            product_id = one(admin, "SELECT id FROM products WHERE sku = 'MOVED' AND organisation_id = %s",
+                             (org_a,))
+            admin.execute(
+                "INSERT INTO stock_movements (organisation_id, product_id, change_qty, movement_type) "
+                "VALUES (%s, %s, 5, 'receipt')", (org_a, product_id),
+            )
+            admin.commit()
+
+        deleted = client.delete("/products/MOVED", headers=shop)
+        hidden = client.get("/products", headers=shop).json()
+        archived_list = client.get("/products", headers=shop, params={"archived": True}).json()
+        restored = client.patch("/products/MOVED", headers=shop, json={"archived": False})
+        listed = client.get("/products", headers=shop).json()
+
+    assert deleted.status_code == 200
+    assert deleted.json()["archived"] is True
+    assert [p["sku"] for p in hidden] == ["COKE-330"]
+    assert [p["sku"] for p in archived_list] == ["MOVED"]
+    assert restored.json()["archived"] is False
+    assert sorted(p["sku"] for p in listed) == ["COKE-330", "MOVED"]
+
+
+def test_deleting_product_with_sale_lines_archives_it(api_shop_database, monkeypatch):
+    org_a, _, _, _, admin_url = api_shop_database
+    monkeypatch.setenv("APP_ENV", "development")
+    with connect(make_url(admin_url)) as admin:
+        product_id = one(admin, "SELECT id FROM products WHERE sku = 'COKE-330' AND organisation_id = %s",
+                         (org_a,))
+        sale = one(admin, "INSERT INTO sales (organisation_id) VALUES (%s) RETURNING id", (org_a,))
+        sale_line(admin, org_a, sale, product_id)
+        admin.commit()
+    with TestClient(app) as client:
+        deleted = client.delete("/products/COKE-330", headers={"X-Organisation-ID": str(org_a)})
+
+    assert deleted.status_code == 200
+    assert deleted.json()["archived"] is True
+
+
+def test_deleting_product_without_history_removes_barcodes_and_quick_keys(
+    api_shop_database, monkeypatch,
+):
+    org_a, org_b, _, _, admin_url = api_shop_database
+    monkeypatch.setenv("APP_ENV", "development")
+    with connect(make_url(admin_url)) as admin:
+        product_id = one(admin, "SELECT id FROM products WHERE sku = 'COKE-330' AND organisation_id = %s",
+                         (org_a,))
+        admin.execute("INSERT INTO product_identifiers (organisation_id, value, product_id, kind) "
+                      "VALUES (%s, '5000112637922', %s, 'gtin')", (org_a, product_id))
+        admin.execute("INSERT INTO quick_keys (organisation_id, position, product_id) "
+                      "VALUES (%s, 0, %s)", (org_a, product_id))
+        admin.commit()
+        with TestClient(app) as client:
+            deleted = client.delete("/products/COKE-330", headers={"X-Organisation-ID": str(org_a)})
+            again = client.delete("/products/COKE-330", headers={"X-Organisation-ID": str(org_a)})
+
+        remaining = admin.execute(
+            "SELECT (SELECT count(*) FROM products WHERE organisation_id = %(a)s), "
+            "(SELECT count(*) FROM product_identifiers WHERE organisation_id = %(a)s), "
+            "(SELECT count(*) FROM quick_keys WHERE organisation_id = %(a)s), "
+            "(SELECT count(*) FROM products WHERE organisation_id = %(b)s)",
+            {"a": org_a, "b": org_b},
+        ).fetchone()
+
+    assert (deleted.status_code, again.status_code) == (204, 404)
+    assert remaining == (0, 0, 0, 1)

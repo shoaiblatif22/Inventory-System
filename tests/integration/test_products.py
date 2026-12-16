@@ -228,3 +228,11 @@ def test_adjust_stock_requires_integer_delta(client, payload):
 
     assert client.post("/products/ABC-1/stock", json=payload).status_code == 422
     assert client.get("/products/ABC-1").json() == product_body(quantity=3)
+
+
+def test_archived_products_are_hidden_from_lists_by_default(client):
+    client.post("/products", json=product_payload("OLD", archived=True))
+    client.post("/products", json=product_payload("NEW"))
+
+    assert [p["sku"] for p in client.get("/products").json()] == ["NEW"]
+    assert [p["sku"] for p in client.get("/products", params={"archived": True}).json()] == ["OLD"]

@@ -5,6 +5,7 @@ from app.modules.catalogue.service import NewProduct, Product, ProductChanges, V
 from app.modules.stock.service import (
     DuplicateSKUError,
     InsufficientStockError,
+    ProductNotFoundError,
     ProductService,
 )
 from tests.fakes import InMemoryProductStore
@@ -137,3 +138,28 @@ def test_adjust_stock_rejects_negative_result_without_mutating_product(service):
         service.adjust_stock("ABC-1", -4)
 
     assert service.get("ABC-1") == original
+
+
+def test_retire_archives_product_with_history():
+    store = InMemoryProductStore()
+    service = ProductService(store)
+    service.create(Product(sku="SOLD", name="Sold"))
+    store.history.add("SOLD")
+
+    retired = service.retire("SOLD")
+
+    assert retired is not None and retired.archived
+    assert service.get("SOLD").archived
+
+
+def test_retire_deletes_product_without_history(service):
+    service.create(Product(sku="UNUSED", name="Unused"))
+
+    assert service.retire("UNUSED") is None
+    with pytest.raises(ProductNotFoundError):
+        service.get("UNUSED")
+
+
+def test_retire_unknown_product_is_not_found(service):
+    with pytest.raises(ProductNotFoundError):
+        service.retire("NOPE")
