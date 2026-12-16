@@ -21,8 +21,8 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 
-from app.main import app
-from app.modules.stock.service import PostgresProductRepository
+from app.__main__ import app
+from app.modules.stock.repository import ProductRepository
 from app.platform.shop_session import ShopConnection, _runtime_engine
 from worker.__main__ import prune_expired_keys
 
@@ -656,17 +656,17 @@ def test_keyed_product_create_waits_for_in_flight_request(api_shop_database, mon
     headers = {"X-Organisation-ID": str(shop), "Idempotency-Key": "create-once"}
     product = {"sku": "ONCE", "name": "A widget", "quantity": 0, "price_pence": 100}
     work_done, allow_commit = Event(), Event()
-    create = PostgresProductRepository.create
+    create = ProductRepository.create
     calls = []
 
-    def paused_create(repository, payload):
+    def paused_create(repository, shop, payload):
         calls.append(payload)
-        result = create(repository, payload)
+        result = create(repository, shop, payload)
         work_done.set()
         assert allow_commit.wait(timeout=15)
         return result
 
-    monkeypatch.setattr(PostgresProductRepository, "create", paused_create)
+    monkeypatch.setattr(ProductRepository, "create", paused_create)
     with (
         TestClient(app) as client,
         ThreadPoolExecutor(max_workers=2) as executor,
@@ -752,15 +752,15 @@ def test_failed_keyed_post_rolls_back_reservation_and_work(api_shop_database, mo
     monkeypatch.setenv("APP_ENV", "development")
     headers = {"X-Organisation-ID": str(shop), "Idempotency-Key": "rollback"}
     product = {"sku": "RETRY", "name": "Retry me", "price_pence": 100}
-    create = PostgresProductRepository.create
+    create = ProductRepository.create
 
-    def broken_create(repository, payload):
-        create(repository, payload)
+    def broken_create(repository, shop, payload):
+        create(repository, shop, payload)
         raise RuntimeError("Work failed")
 
     with TestClient(app) as client:
         with monkeypatch.context() as patch:
-            patch.setattr(PostgresProductRepository, "create", broken_create)
+            patch.setattr(ProductRepository, "create", broken_create)
             with pytest.raises(RuntimeError, match="Work failed"):
                 client.post("/products", headers=headers, json=product)
         with connect(make_url(admin_url)) as admin:

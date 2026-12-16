@@ -1,1 +1,0 @@
-"""Stocktake feature package."""

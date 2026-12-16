@@ -1,7 +1,6 @@
 """Maintain the RabbitMQ connection and run nightly database maintenance."""
 
 import argparse
-import os
 import signal
 import time
 from pathlib import Path
@@ -10,6 +9,8 @@ from types import FrameType
 
 import pika
 from sqlalchemy import Engine, create_engine, text
+
+from worker.config import load_settings
 
 HEARTBEAT = Path("/tmp/inventory-worker.heartbeat")
 
@@ -61,9 +62,10 @@ def main() -> int:
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    database = create_engine(os.environ["DATABASE_URL"], connect_args={"connect_timeout": 2})
+    settings = load_settings()
+    database = create_engine(settings.database_url, connect_args={"connect_timeout": 2})
     try:
-        run(os.environ["AMQP_URL"], HEARTBEAT, stopping, database=database)
+        run(settings.amqp_url, HEARTBEAT, stopping, database=database)
     finally:
         database.dispose()
     return 0

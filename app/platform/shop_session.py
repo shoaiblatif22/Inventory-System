@@ -1,6 +1,5 @@
 """Transaction-scoped PostgreSQL access for FastAPI request handlers."""
 
-import os
 from collections.abc import Iterator
 from functools import cache
 from typing import Annotated
@@ -8,6 +7,8 @@ from uuid import UUID
 
 from fastapi import Depends, Header, HTTPException, Request
 from sqlalchemy import Connection, Engine, create_engine, text
+
+from app.config import load_settings
 
 # Validate the login, not a role an administrator could switch into after connecting.
 _RUNTIME_LOGIN = text("""
@@ -47,7 +48,7 @@ def _request_shop(
     verified_shop: UUID | None = getattr(request.state, "organisation_id", None)
     if verified_shop is not None:
         return verified_shop
-    if os.environ.get("APP_ENV") == "development" and dev_shop is not None:
+    if load_settings().app_env == "development" and dev_shop is not None:
         try:
             return UUID(dev_shop)
         except ValueError as exc:
@@ -58,7 +59,7 @@ def _request_shop(
 def shop_transaction(
     shop: Annotated[UUID | None, Depends(_request_shop)],
 ) -> Iterator[Connection]:
-    with _runtime_engine(os.environ["DATABASE_URL"]).begin() as connection:
+    with _runtime_engine(load_settings().require_database_url()).begin() as connection:
         # Explicitly clear the shop for anonymous requests, even on a reused connection.
         connection.execute(
             text("SELECT set_config('app.organisation_id', :shop, true)"),

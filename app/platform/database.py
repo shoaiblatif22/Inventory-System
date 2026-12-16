@@ -1,8 +1,8 @@
 """Compose readiness probe for the service's PostgreSQL login and schema."""
 
-import os
-
 from sqlalchemy import create_engine, text
+
+from app.config import load_settings
 
 
 def check_database(url: str) -> None:
@@ -15,4 +15,4 @@ def check_database(url: str) -> None:
 
 
 if __name__ == "__main__":
-    check_database(os.environ["DATABASE_URL"])
+    check_database(load_settings().require_database_url())

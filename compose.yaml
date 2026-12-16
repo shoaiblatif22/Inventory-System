@@ -45,9 +45,10 @@ services:
 
   api:
     <<: *inventory
-    command: [uvicorn, app.main:app, --host, 0.0.0.0]
+    command: [python, -m, app]
     environment:
       APP_ENV: development
+      API_HOST: 0.0.0.0
       DATABASE_URL: postgresql+psycopg://inventory_api:local-app@postgres/inventory
     depends_on:
       migrate:
