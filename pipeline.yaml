@@ -3,10 +3,9 @@ base_branch: main
 models:
   ticket: openai:gpt-6-luna
   coding: openai:gpt-6.2-sol
-  integration: openai:gpt-6.2-sol
   validation: openai:gpt-6.2-sol
 reasoning:
-  default: low      # ticket, integration and validation
+  default: low      # ticket and validation
   coding: medium
 # The backlog uses type labels; any of these plus agent:ready can be built.
 story_labels: ["type: story", "type: chore", "story"]
@@ -18,6 +17,5 @@ commands:
   lint: ruff check . && mypy && lint-imports  # keep in step with .github/workflows/ci.yml
   timeout_seconds: 600
 limits:
-  unit: 3
-  integration: 3
-  validation: 2
+  tests: 3        # unit tests, integration tests or lint failed
+  validation: 2   # an acceptance criterion wasn't met
