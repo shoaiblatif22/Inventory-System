@@ -21,9 +21,9 @@ On an empty volume, PostgreSQL bootstraps the cluster-wide `inventory_app` and
 runs `alembic upgrade head` to install the 15-table tenant schema before starting
 those services. For an existing volume or a staging/RDS database, see the
 [role bootstrap and upgrade instructions](migrations/README.md). PostgreSQL 18
-stores its data in a named volume mounted at `/var/lib/postgresql`. The API still
-stores products in memory; neither its endpoints nor its OpenAPI contract changed.
-The worker connects to RabbitMQ but does not yet process jobs.
+stores its data in a named volume mounted at `/var/lib/postgresql`. Products
+are stored in PostgreSQL and isolated by shop. The worker connects to RabbitMQ but
+does not yet process jobs.
 
 For a background start that waits for the services to be healthy:
 
@@ -42,6 +42,30 @@ OpenAPI schema is at `/openapi.json`.
 Use `docker compose down` to stop the stack and keep the PostgreSQL volume.
 Use `docker compose down --volumes` to delete local data and reinitialize on
 next start.
+
+## Shop-scoped product requests
+
+Sign-in is not implemented yet. Local Compose explicitly enables
+`APP_ENV=development`, so `/products` and its subroutes accept
+`X-Organisation-ID: <shop UUID>`. The UUID must identify an existing
+organisation. For example, create a disposable shop in the local database:
+
+```sh
+shop_id=$(docker compose exec -T postgres psql -U postgres -d inventory -Atq \
+  -c "INSERT INTO public.organisations (name) VALUES ('Demo shop') RETURNING id")
+curl --fail -H "X-Organisation-ID: $shop_id" http://localhost:8000/products
+```
+
+Do not enable development mode on a shared or deployed API: the header is not
+authentication. Outside development it is ignored. Future authentication
+middleware can set the verified UUID on `request.state.organisation_id`; the
+verified shop always takes precedence. Without a shop, listing returns `[]`,
+product lookup and stock adjustment return `404`, and creation returns `403`.
+`/health` does not require a shop or a database transaction.
+
+Use a dedicated, non-owner `inventory_app` member login in the API's
+`DATABASE_URL`, not the migration owner or the RDS master. Tenant handlers share
+one transaction that sets `app.organisation_id` locally before querying data.
 
 ## Run the tests
 
@@ -62,13 +86,13 @@ gives `docker compose up --wait` 120 seconds from invocation, including the
 Postgres and RabbitMQ image pulls and the application build. It reports the
 elapsed time, calls `/health` and the RabbitMQ management API, checks the volume,
 migration and separate database logins, and runs the rest of the Python suite.
-That includes all 63 schema behaviour checks from the design reference, run by
-pytest against disposable PostgreSQL 18 databases upgraded to the current
-Alembic head. To run only those tests against a separate PostgreSQL 18 test
-server, bootstrap its roles first, then set `SCHEMA_TEST_DATABASE_URL` to a
+That includes all 63 schema behaviour checks from the design reference and the
+API shop isolation tests, run against disposable PostgreSQL 18 databases at
+Alembic head. To run those tests against a separate PostgreSQL 18 test server,
+bootstrap its roles first, then set `SCHEMA_TEST_DATABASE_URL` to a
 `postgresql+psycopg://…` admin URL and run `pytest tests/integration/test_schema.py`.
-The tests need permission to create and drop scratch databases and assume the
-admin can act as both runtime group roles.
+The admin must be able to create and drop scratch databases and test logins,
+grant `inventory_app`, and act as both runtime group roles.
 
 ## Repository layout
 

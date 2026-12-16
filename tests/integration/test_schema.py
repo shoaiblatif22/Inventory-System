@@ -4,16 +4,22 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from psycopg import errors, sql
+from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
+
+from app.main import app
+from app.platform.shop_session import ShopConnection, _runtime_engine
 
 ROOT = Path(__file__).resolve().parents[2]
 SHOP = "SELECT set_config('app.organisation_id', %s, true)"
@@ -473,3 +479,103 @@ def test_api_row_level_security(shops):
     with conn.transaction():
         as_app(conn, org_b)
         assert one(conn, "SELECT count(*) FROM sale_lines") == 0
+
+
+@pytest.fixture
+def api_shop_database(shops, monkeypatch):
+    admin, org_a, org_b, _, _ = shops
+    login, password = f"shop_api_{uuid4().hex}", uuid4().hex
+    admin_url = make_url(os.environ["DATABASE_URL"])
+    runtime_url = admin_url.set(username=login, password=password).render_as_string(
+        hide_password=False,
+    )
+    admin.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {} IN ROLE inventory_app").format(
+        sql.Identifier(login), sql.Literal(password),
+    ))
+    admin.commit()
+    monkeypatch.setenv("DATABASE_URL", runtime_url)
+    try:
+        yield org_a, org_b, login, runtime_url, admin_url.render_as_string(hide_password=False)
+    finally:
+        _runtime_engine(runtime_url).dispose()
+        admin.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(login)))
+        admin.commit()
+
+
+def test_shop_transaction_isolates_unfiltered_queries_and_writes(api_shop_database, monkeypatch):
+    org_a, org_b, login, url, _ = api_shop_database
+    monkeypatch.setenv("APP_ENV", "development")
+    probe = FastAPI()
+
+    @probe.middleware("http")
+    async def verified_identity(request, call_next):
+        if request.url.path == "/signed-in":
+            request.state.organisation_id = org_a
+        return await call_next(request)
+
+    @probe.get("/signed-in")
+    @probe.get("/anonymous")
+    def inspect(connection: ShopConnection):
+        context = connection.execute(text("""
+            SELECT current_setting('app.organisation_id'), session_user, pg_backend_pid(),
+                   row_security_active('public.products')
+        """)).one()
+        rows = connection.execute(text("SELECT organisation_id FROM public.products")).scalars()
+        return {"context": list(context), "rows": list(rows), "transaction": connection.in_transaction()}
+
+    @probe.post("/insert/{shop_id}")
+    def insert(shop_id: UUID, connection: ShopConnection):
+        connection.execute(text("""
+            INSERT INTO public.products (organisation_id, sku, name) VALUES (:shop, 'X', 'X')
+        """), {"shop": shop_id})
+
+    with TestClient(probe) as client:
+        signed_in = client.get("/signed-in", headers={"X-Organisation-ID": str(org_b)}).json()
+        pid = signed_in["context"][2]
+        assert signed_in == {
+            "context": [str(org_a), login, pid, True], "rows": [str(org_a)], "transaction": True,
+        }
+        with _runtime_engine(url).connect() as connection:
+            assert connection.execute(text("""
+                SELECT NULLIF(current_setting('app.organisation_id', true), ''), pg_backend_pid()
+            """)).one() == (None, pid)
+
+        anonymous = client.get("/anonymous").json()
+        assert anonymous == {"context": ["", login, pid, True], "rows": [], "transaction": True}
+        for headers in ({"X-Organisation-ID": str(org_a)}, {}):
+            with pytest.raises(DBAPIError) as rejected:
+                client.post(f"/insert/{org_b}", headers=headers)
+            assert isinstance(rejected.value.orig, errors.InsufficientPrivilege)
+        assert client.get("/anonymous").json() == anonymous
+
+
+def test_product_routes_use_shop_sessions(api_shop_database, monkeypatch):
+    org_a, org_b, _, _, admin_url = api_shop_database
+    monkeypatch.setenv("APP_ENV", "development")
+    shop_a = {"X-Organisation-ID": str(org_a)}
+    shop_b = {"X-Organisation-ID": str(org_b)}
+    product = {"sku": "SHOP-A", "name": "A widget", "quantity": 0}
+    with TestClient(app) as client:
+        assert client.post("/products", headers=shop_a, json=product).status_code == 201
+        assert client.post("/products", headers=shop_a, json=product).status_code == 409
+        assert client.post("/products/SHOP-A/stock", headers=shop_b, json={"delta": 1}).status_code == 404
+        assert client.post("/products/SHOP-A/stock", headers=shop_a, json={"delta": 5}).json() == {
+            **product, "quantity": 5,
+        }
+        assert client.get("/products/SHOP-A", headers=shop_a).json() == {**product, "quantity": 5}
+        assert client.get("/products/SHOP-A", headers=shop_b).status_code == 404
+        assert [row["sku"] for row in client.get("/products", headers=shop_b).json()] == [
+            "COKE-330",
+        ]
+        assert client.get("/products").json() == []
+        assert client.post("/products", json=product).status_code == 403
+        assert client.get("/products", headers={"X-Organisation-ID": "invalid"}).status_code == 422
+        monkeypatch.setenv("APP_ENV", "production")
+        assert client.get("/products", headers=shop_a).json() == []
+
+        monkeypatch.setenv("DATABASE_URL", admin_url)
+        try:
+            with pytest.raises(RuntimeError, match="non-owner inventory_app login"):
+                client.get("/products")
+        finally:
+            _runtime_engine(admin_url).dispose()

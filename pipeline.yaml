@@ -14,7 +14,7 @@ commands:
   setup: pip install -e ".[dev]"
   unit_tests: pytest tests/unit -q
   integration_tests: pytest tests/integration -q
-  lint: ruff check .
+  lint: ruff check . && mypy && lint-imports  # keep in step with .github/workflows/ci.yml
   timeout_seconds: 600
 limits:
   unit: 3

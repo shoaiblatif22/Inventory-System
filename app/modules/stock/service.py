@@ -7,8 +7,12 @@ from app.modules.stock._inventory import (
     InsufficientStockError,
     ProductRepository,
 )
+from app.modules.stock._postgres import PostgresProductRepository, ShopRequiredError
 
-__all__ = ["DuplicateSKUError", "InsufficientStockError", "ProductRepository", "StockAdjustment"]
+__all__ = [
+    "DuplicateSKUError", "InsufficientStockError", "PostgresProductRepository",
+    "ProductRepository", "ShopRequiredError", "StockAdjustment",
+]
 
 
 class StockAdjustment(BaseModel):

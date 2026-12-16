@@ -1,9 +1,12 @@
+from unittest.mock import MagicMock
+
 import pytest
 from fastapi.testclient import TestClient
 
 from app import main
 from app.main import app, get_product_repository
 from app.modules.stock.service import ProductRepository
+from app.platform import shop_session
 
 
 @pytest.fixture
@@ -15,7 +18,11 @@ def client(monkeypatch):
 
 
 def test_product_lifecycle_uses_shared_repository_without_dependency_override(monkeypatch):
-    monkeypatch.setattr(main, "_product_repository", ProductRepository())
+    repository = ProductRepository()
+    engine = MagicMock()
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://inventory_api@postgres/inventory")
+    monkeypatch.setattr(shop_session, "_runtime_engine", lambda url: engine)
+    monkeypatch.setattr(main, "PostgresProductRepository", lambda connection: repository)
     product = {"sku": "ABC-1", "name": "Widget", "quantity": 0}
     updated = {**product, "quantity": 5}
 

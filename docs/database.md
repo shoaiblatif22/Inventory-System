@@ -29,8 +29,14 @@ using `SELECT set_config('app.organisation_id', '<uuid>', true)`. Without a tena
 no tenant rows are visible. The worker's outbox relay is the exception: it can
 read and update outbox messages across tenants; the relay query selects those due for delivery.
 
+The product API uses the existing policies through a FastAPI transaction
+dependency. The API connects as a dedicated login that inherits `inventory_app`,
+not as the schema owner or RDS master. The dependency sets the verified or
+local-development shop before handler queries. PostgreSQL clears the local
+setting at transaction end, and explicitly unscoped requests use an empty
+setting so policies deny tenant reads and writes. No schema change is needed.
+
 `pg_trgm` supports SKU and name search. The schema allows negative stock so a
-sale need not be blocked by a stale stock count. The API still uses in-memory
-storage; these migrations do not change its HTTP or OpenAPI contracts.
+sale need not be blocked by a stale stock count.
 
 See the [versioned DDL](../schema.sql) and [bootstrap and upgrade instructions](../migrations/README.md).
