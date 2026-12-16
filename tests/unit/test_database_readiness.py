@@ -21,6 +21,6 @@ def test_database_probe_checks_schema_and_releases_connection(monkeypatch, datab
             database.check_database(url)
 
     connect.assert_called_once_with(url, connect_args={"connect_timeout": 2})
-    assert "FROM inventory.products" in str(connection.execute.call_args.args[0])
+    assert "FROM public.products" in str(connection.execute.call_args.args[0])
     engine.connect.return_value.__exit__.assert_called_once()
     engine.dispose.assert_called_once_with()
