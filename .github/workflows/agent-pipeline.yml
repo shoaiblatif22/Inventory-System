@@ -1,7 +1,6 @@
 # Runs the Toolkit agent pipeline on this repo's story issues.
-# This repo is public and Toolkit is private, so the pipeline is installed with TOOLKIT_TOKEN
-# instead of calling Toolkit's reusable workflow. Only issues written by the repo owner are
-# handled, so strangers can't spend the model API budget.
+# Only issues written by the repo owner are handled, so strangers can't spend the model API
+# budget on this public repo.
 name: agent-pipeline
 
 on:
@@ -37,7 +36,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install agent pipeline
-        run: pip install "git+https://x-access-token:${{ secrets.TOOLKIT_TOKEN }}@github.com/shoaiblatif22/Toolkit@${{ env.TOOLKIT_REF }}#subdirectory=ai/agent_pipeline"
+        run: pip install "git+https://github.com/shoaiblatif22/Toolkit@${{ env.TOOLKIT_REF }}#subdirectory=ai/agent_pipeline"
       - name: Check story
         env:
           AGENT_GITHUB_TOKEN: ${{ secrets.AGENT_GITHUB_TOKEN || github.token }}
@@ -65,7 +64,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install agent pipeline
-        run: pip install "git+https://x-access-token:${{ secrets.TOOLKIT_TOKEN }}@github.com/shoaiblatif22/Toolkit@${{ env.TOOLKIT_REF }}#subdirectory=ai/agent_pipeline"
+        run: pip install "git+https://github.com/shoaiblatif22/Toolkit@${{ env.TOOLKIT_REF }}#subdirectory=ai/agent_pipeline"
       - name: Build next story
         env:
           AGENT_GITHUB_TOKEN: ${{ secrets.AGENT_GITHUB_TOKEN || github.token }}
