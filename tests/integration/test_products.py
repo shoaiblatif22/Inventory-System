@@ -13,6 +13,7 @@ from app.platform import shop_session
 def client(monkeypatch):
     repository = ProductRepository()
     monkeypatch.setitem(app.dependency_overrides, get_product_repository, lambda: repository)
+    monkeypatch.setitem(app.dependency_overrides, shop_session.shop_transaction, lambda: MagicMock())
     with TestClient(app) as client:
         yield client
 

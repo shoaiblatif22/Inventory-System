@@ -32,7 +32,7 @@ _RUNTIME_LOGIN = text("""
 
 @cache
 def _runtime_engine(url: str) -> Engine:
-    return create_engine(url)
+    return create_engine(url, isolation_level="READ COMMITTED")
 
 
 def _request_shop(

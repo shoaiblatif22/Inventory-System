@@ -22,8 +22,8 @@ runs `alembic upgrade head` to install the 15-table tenant schema before startin
 those services. For an existing volume or a staging/RDS database, see the
 [role bootstrap and upgrade instructions](migrations/README.md). PostgreSQL 18
 stores its data in a named volume mounted at `/var/lib/postgresql`. Products
-are stored in PostgreSQL and isolated by shop. The worker connects to RabbitMQ but
-does not yet process jobs.
+are stored in PostgreSQL and isolated by shop. The worker maintains its RabbitMQ
+connection and runs nightly idempotency-key cleanup.
 
 For a background start that waits for the services to be healthy:
 
@@ -66,6 +66,22 @@ product lookup and stock adjustment return `404`, and creation returns `403`.
 Use a dedicated, non-owner `inventory_app` member login in the API's
 `DATABASE_URL`, not the migration owner or the RDS master. Tenant handlers share
 one transaction that sets `app.organisation_id` locally before querying data.
+
+## Retrying POST requests
+
+Send an optional `Idempotency-Key` header (1–255 characters) on `POST /products`
+or `POST /products/{sku}/stock`. Generate a new key for each intended operation.
+If the connection drops, resend the same key, path, and exact request body. The
+API replays the original status and JSON body, waiting for the original
+transaction if needed. Reusing a key in the same shop with a different path or
+body returns `422`. Keys are independent across shops.
+
+The API stores responses for validated, shop-scoped requests, including business
+rejections such as an existing SKU. Input validation errors are not stored. If
+an unexpected error rolls back the transaction, the retry can perform the work.
+The worker deletes keys at least 24 hours old at startup and at midnight UTC.
+After deletion a key no longer protects against duplicate work. Without a key,
+POST requests behave as before. Scans use `entry_id` instead of this header.
 
 ## Run the tests
 

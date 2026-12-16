@@ -1,4 +1,4 @@
-"""Run the background process and maintain its RabbitMQ connection."""
+"""Maintain the RabbitMQ connection and run nightly database maintenance."""
 
 import argparse
 import os
@@ -9,8 +9,18 @@ from threading import Event
 from types import FrameType
 
 import pika
+from sqlalchemy import Engine, create_engine, text
 
 HEARTBEAT = Path("/tmp/inventory-worker.heartbeat")
+
+
+def prune_expired_keys(database: Engine) -> None:
+    with database.begin() as connection:
+        connection.execute(text("SELECT public.prune_expired_idempotency_keys()"))
+
+
+def _utc_day() -> int:
+    return int(time.time()) // 86400
 
 
 def is_healthy(heartbeat: Path) -> bool:
@@ -20,13 +30,17 @@ def is_healthy(heartbeat: Path) -> bool:
         return False
 
 
-def run(url: str, heartbeat: Path, stopping: Event) -> None:
+def run(url: str, heartbeat: Path, stopping: Event, *, database: Engine) -> None:
     heartbeat.unlink(missing_ok=True)
     connection = pika.BlockingConnection(pika.URLParameters(url))
     try:
-        # No job handlers yet. Pump the AMQP connection so broker heartbeats are handled.
+        last_cleanup_day = None
         while not stopping.is_set():
             connection.process_data_events(time_limit=1)
+            today = _utc_day()
+            if last_cleanup_day is None or today > last_cleanup_day:
+                prune_expired_keys(database)
+                last_cleanup_day = today
             heartbeat.touch()
     finally:
         heartbeat.unlink(missing_ok=True)
@@ -47,7 +61,11 @@ def main() -> int:
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    run(os.environ["AMQP_URL"], HEARTBEAT, stopping)
+    database = create_engine(os.environ["DATABASE_URL"], connect_args={"connect_timeout": 2})
+    try:
+        run(os.environ["AMQP_URL"], HEARTBEAT, stopping, database=database)
+    finally:
+        database.dispose()
     return 0
 
 

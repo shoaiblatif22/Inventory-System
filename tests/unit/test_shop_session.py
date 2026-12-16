@@ -53,8 +53,8 @@ def test_transaction_sets_local_shop_and_checks_login_before_yielding(monkeypatc
 
 def test_products_openapi_documents_development_header_and_missing_shop():
     operation = app.openapi()["paths"]["/products"]["post"]
-    header = next(parameter for parameter in operation["parameters"] if parameter["in"] == "header")
-    assert header["name"] == "X-Organisation-ID"
+    header = next(p for p in operation["parameters"] if p["name"] == "X-Organisation-ID")
+    assert header["in"] == "header"
     assert not header["required"]
     assert "local development only" in header["description"]
     assert "403" in operation["responses"]
