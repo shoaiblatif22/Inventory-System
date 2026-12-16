@@ -2,7 +2,7 @@
 
 from threading import Lock
 
-from app.modules.catalogue.service import Product
+from app.modules.catalogue.service import Product, ProductChanges
 
 
 class DuplicateSKUError(Exception):
@@ -27,13 +27,29 @@ class ProductRepository:
             self._products[product.sku] = product
         return product
 
-    def list_all(self) -> list[Product]:
+    def list_all(
+        self, *, sku: str | None = None, archived: bool | None = None,
+        limit: int = 50, offset: int = 0,
+    ) -> list[Product]:
         with self._lock:
-            return [self._products[sku] for sku in sorted(self._products)]
+            matching = [
+                self._products[key] for key in sorted(self._products)
+                if sku in (None, key)
+                and archived in (None, self._products[key].archived)
+            ]
+        return matching[offset:offset + limit]
 
     def get(self, sku: str) -> Product:
         with self._lock:
             return self._products[sku]
+
+    def update(self, sku: str, changes: ProductChanges) -> Product:
+        with self._lock:
+            updated = self._products[sku].model_copy(
+                update=changes.model_dump(exclude_none=True)
+            )
+            self._products[sku] = updated
+            return updated
 
     def adjust_stock(self, sku: str, delta: int) -> Product:
         with self._lock:
@@ -41,6 +57,6 @@ class ProductRepository:
             quantity = product.quantity + delta
             if quantity < 0:
                 raise InsufficientStockError(sku)
-            updated = Product(sku=product.sku, name=product.name, quantity=quantity)
+            updated = product.model_copy(update={"quantity": quantity})
             self._products[sku] = updated
             return updated
