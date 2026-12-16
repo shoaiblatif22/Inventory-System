@@ -25,6 +25,16 @@ erDiagram
         text key PK
         timestamptz expires_at "used by nightly cleanup"
     }
+    OUTBOX {
+        uuid message_id UK
+        timestamptz available_at "delayed until"
+        timestamptz published_at "set after broker confirm"
+        integer attempt "consumer retry number"
+    }
+    INBOX {
+        text consumer PK
+        uuid message_id PK "one row per consumer and message"
+    }
 ```
 
 The 15 application tables live in `public`. Foreign keys between tenant-owned
@@ -32,7 +42,8 @@ rows include `organisation_id`, and all application tables enforce row-level
 security for the runtime roles. Set the tenant at the start of a transaction
 using `SELECT set_config('app.organisation_id', '<uuid>', true)`. Without a tenant,
 no tenant rows are visible. The worker's outbox relay can read and update outbox
-messages across tenants; the relay query selects those due for delivery. The worker
+messages across tenants; the relay query selects those due for delivery. A consumer
+retry is a new outbox row with `attempt` one higher, delayed by `available_at`. The worker
 can also call `prune_expired_idempotency_keys()` across shops, but only to delete
 expired keys. It does not get cross-shop read access to the key table.
 

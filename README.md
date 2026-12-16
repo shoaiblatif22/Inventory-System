@@ -114,6 +114,26 @@ Consumers declare quorum queues with `worker.relay.broker.declare_queue`. Their 
 letters go to the `dead-letter` exchange and queue, including messages that exceed
 RabbitMQ's default limit of 20 redeliveries.
 
+## Consumers, retries and dead letters
+
+A consumer is a class with `name` (its queue and inbox name), `exchange`, `routing_key`,
+`handle(connection, message)` and `on_failed(connection, message, error)`. Register it in
+`HANDLERS` in `worker/__main__.py`. For each message the worker:
+
+- sets the shop from the message's `organisation_id` header, then records
+  `(consumer, message_id)` in `inbox` and calls `handle` in one transaction. A duplicate
+  delivery finds the inbox row and does nothing.
+- acknowledges the message only after that commit, with a prefetch of 10. A crash before the
+  ack means RabbitMQ redelivers it, and the inbox row makes it a no-op.
+- on `RetryableError` (raise it for timeouts, 429 and 5xx; other exceptions count too)
+  schedules a delayed outbox row straight to the consumer's queue. The delay is exponential
+  backoff with full jitter (1s doubling, capped at 1 hour) and never sooner than the error's
+  `retry_after`. The attempt number travels as the `x-attempt` header.
+- on `PermanentError` (such as HTTP 400), or after 12 attempts, calls `on_failed` to mark the
+  job failed with the error and rejects the message into the `dead-letter` queue.
+- on SIGTERM finishes and acknowledges the current message; messages not yet started go
+  back to the queue.
+
 ## Run the tests
 
 ```sh
@@ -156,7 +176,9 @@ image push to `ghcr.io/shoaiblatif22/inventory-system` waits for a manual approv
   `stock` (product and stock endpoints, rules and storage).
 - `worker/`: background worker (`python -m worker`), with its settings in `worker/config.py`.
   `worker/relay/` is the outbox relay: `repository.py` (outbox rows), `broker.py` (RabbitMQ
-  topology and confirmed publishing) and `service.py` (the relay).
+  topology and confirmed publishing) and `service.py` (the relay). `worker/consumers/` is the
+  consumer framework: `broker.py` (deliveries and acks), `service.py` (inbox, retries, dead
+  letters) and `repository.py` (inbox and retry rows).
 - `migrations/`: Alembic migrations. See the [database diagram](docs/database.md)
   and [schema snapshot](schema.sql).
 - `tests/`: unit and integration tests.

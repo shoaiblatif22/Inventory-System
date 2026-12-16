@@ -8,7 +8,7 @@ from sqlalchemy import Connection, text
 
 _CLAIM_DUE = text("""
     SELECT id, message_id, organisation_id, exchange, routing_key, payload, correlation_id,
-           created_at
+           attempt, created_at
     FROM public.outbox
     WHERE published_at IS NULL AND available_at <= now()
     ORDER BY available_at, id
@@ -32,6 +32,7 @@ class OutboxRow(BaseModel):
     routing_key: str
     payload: JsonValue
     correlation_id: UUID | None
+    attempt: int
     created_at: datetime
 
 

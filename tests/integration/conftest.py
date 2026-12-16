@@ -1,7 +1,11 @@
+from contextlib import suppress
 from uuid import uuid4
 
+import pika
 import pytest
+from pika.exceptions import AMQPError
 from psycopg import sql
+from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 
 from tests.integration.database import connect, required_url, upgrade_head
@@ -30,3 +34,47 @@ def empty_db(cluster, monkeypatch):
 def migrated_db(empty_db):
     upgrade_head()
     return empty_db
+
+
+@pytest.fixture
+def amqp_url():
+    return required_url("RABBITMQ_TEST_URL", "a RabbitMQ URL, e.g. amqp://app:app@localhost:5672/")
+
+
+@pytest.fixture
+def shop(migrated_db):
+    shop_id = uuid4()
+    with connect(migrated_db) as conn:
+        conn.execute("INSERT INTO organisations (id, name) VALUES (%s, 'Shop')", (shop_id,))
+    return shop_id
+
+
+@pytest.fixture
+def app_db(migrated_db):
+    engine = create_engine(migrated_db.set(username="inventory_api", password="local-app"))
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture
+def worker_db(migrated_db):
+    engine = create_engine(
+        migrated_db.set(username="inventory_worker_login", password="local-worker")
+    )
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture
+def broker(amqp_url):
+    connections = []
+
+    def open_channel():
+        connection = pika.BlockingConnection(pika.URLParameters(amqp_url))
+        connections.append(connection)
+        return connection.channel()
+
+    yield open_channel
+    for connection in connections:
+        with suppress(AMQPError):  # connections from before a broker restart are dead
+            connection.close()
