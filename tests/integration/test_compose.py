@@ -170,6 +170,45 @@ def test_compose_starts_healthy_services_and_runs_tests():
             "WHERE sku = 'SMOKE-1' ORDER BY quantity_on_hand",
         ).splitlines() == ["1", "2"]
 
+        # Exercise keyed POSTs over HTTP and cleanup through the deployed worker command.
+        compose("stop", "worker")
+        for org, product in products.items():
+            adjustment = Request(
+                f"{products_url}/SMOKE-1/stock", data=b'{"delta": 1}',
+                headers={
+                    "X-Organisation-ID": str(org),
+                    "Content-Type": "application/json",
+                    "Idempotency-Key": "smoke-adjustment",
+                },
+            )
+            expected = {**product, "quantity": product["quantity"] + 1}
+            for _ in range(2):
+                with urlopen(adjustment, timeout=5) as response:
+                    assert response.status == 200
+                    assert json.load(response) == expected
+
+        def key_shops():
+            return compose(
+                *psql, "-d", "inventory", "-Atc",
+                "SELECT organisation_id FROM public.idempotency_keys "
+                "WHERE key = 'smoke-adjustment' ORDER BY organisation_id",
+            ).splitlines()
+
+        assert set(key_shops()) == {str(org_a), str(org_b)}
+        compose(
+            *psql, "-d", "inventory", "-c",
+            "UPDATE public.idempotency_keys SET created_at = now() - interval '25 hours', "
+            "expires_at = now() - interval '1 hour' "
+            f"WHERE organisation_id = '{org_a}' AND key = 'smoke-adjustment'",
+        )
+        compose("up", "--wait", "--wait-timeout", "30", "worker", timeout=45)
+        assert key_shops() == [str(org_b)]
+        assert compose(
+            *psql, "-d", "inventory", "-Atc",
+            "SELECT quantity_on_hand FROM public.products "
+            "WHERE sku = 'SMOKE-1' ORDER BY quantity_on_hand",
+        ).splitlines() == ["2", "3"]
+
         # The existing CI integration job reaches the PostgreSQL tests through this runner.
         print(compose(
             "run", "--rm", "--no-deps",

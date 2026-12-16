@@ -3,7 +3,10 @@
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
+from time import monotonic, sleep
 from uuid import UUID, uuid4
 
 import psycopg
@@ -14,12 +17,14 @@ from alembic.script import ScriptDirectory
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from psycopg import errors, sql
-from sqlalchemy import text
+from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 
 from app.main import app
+from app.modules.stock.service import PostgresProductRepository
 from app.platform.shop_session import ShopConnection, _runtime_engine
+from worker.__main__ import prune_expired_keys
 
 ROOT = Path(__file__).resolve().parents[2]
 SHOP = "SELECT set_config('app.organisation_id', %s, true)"
@@ -579,3 +584,150 @@ def test_product_routes_use_shop_sessions(api_shop_database, monkeypatch):
                 client.get("/products")
         finally:
             _runtime_engine(admin_url).dispose()
+
+
+def test_keyed_product_create_waits_for_in_flight_request(api_shop_database, monkeypatch):
+    shop, _, login, _, admin_url = api_shop_database
+    monkeypatch.setenv("APP_ENV", "development")
+    headers = {"X-Organisation-ID": str(shop), "Idempotency-Key": "create-once"}
+    product = {"sku": "ONCE", "name": "A widget", "quantity": 0}
+    work_done, allow_commit = Event(), Event()
+    create = PostgresProductRepository.create
+    calls = []
+
+    def paused_create(repository, payload):
+        calls.append(payload)
+        result = create(repository, payload)
+        work_done.set()
+        assert allow_commit.wait(timeout=15)
+        return result
+
+    monkeypatch.setattr(PostgresProductRepository, "create", paused_create)
+    with (
+        TestClient(app) as client,
+        ThreadPoolExecutor(max_workers=2) as executor,
+        connect(make_url(admin_url), autocommit=True) as admin,
+    ):
+        def post():
+            return client.post("/products", headers=headers, json=product)
+
+        first = executor.submit(post)
+        try:
+            assert work_done.wait(timeout=5)
+            duplicate = executor.submit(post)
+            deadline = monotonic() + 5
+            while not one(admin, """
+                SELECT EXISTS (
+                    SELECT FROM pg_stat_activity WHERE usename = %s
+                    AND strpos(query, 'INSERT INTO public.idempotency_keys') > 0
+                    AND cardinality(pg_blocking_pids(pid)) > 0
+                )
+            """, (login,)):
+                assert not duplicate.done(), "Duplicate returned before the first committed"
+                assert monotonic() < deadline, "Duplicate never waited on the reservation"
+                sleep(0.02)
+        finally:
+            allow_commit.set()
+
+        original, replay = first.result(timeout=5), duplicate.result(timeout=5)
+        assert original.status_code == replay.status_code == 201
+        assert original.json() == replay.json() == product
+        assert original.content == replay.content
+        assert len(calls) == 1
+        assert one(admin, "SELECT count(*) FROM products WHERE sku = 'ONCE'") == 1
+        assert one(admin, "SELECT count(*) FROM idempotency_keys WHERE key = 'create-once'") == 1
+
+
+def test_keyed_stock_replays_response_and_rejects_changed_body_or_path(
+    api_shop_database, monkeypatch,
+):
+    shop_a, shop_b, _, _, _ = api_shop_database
+    monkeypatch.setenv("APP_ENV", "development")
+    unkeyed = {"X-Organisation-ID": str(shop_a)}
+    headers = {**unkeyed, "Idempotency-Key": "stock-adjustment"}
+    path = "/products/COKE-330/stock"
+    with TestClient(app) as client:
+        first = client.post(path, headers=headers, json={"delta": 3})
+        assert first.status_code == 200
+        assert first.json()["quantity"] == 3
+        assert client.post(path, headers=headers, json={"delta": 1}).status_code == 422
+        other = client.post("/products/OTHER/stock", headers=headers, json={"delta": 3})
+        assert other.status_code == 422
+        assert client.get("/products/COKE-330", headers=headers).json()["quantity"] == 3
+
+        assert client.post(path, headers=unkeyed, json={"delta": 6}).json()["quantity"] == 9
+        replay = client.post(path, headers=headers, json={"delta": 3})
+        assert replay.status_code == first.status_code
+        assert replay.json() == first.json()
+        assert client.get("/products/COKE-330", headers=headers).json()["quantity"] == 9
+        other_shop = {**headers, "X-Organisation-ID": str(shop_b)}
+        assert client.post(path, headers=other_shop, json={"delta": 1}).json()["quantity"] == 1
+
+
+def test_keyed_post_replays_business_rejection(api_shop_database, monkeypatch):
+    shop, _, _, _, _ = api_shop_database
+    monkeypatch.setenv("APP_ENV", "development")
+    unkeyed = {"X-Organisation-ID": str(shop)}
+    headers = {**unkeyed, "Idempotency-Key": "not-found"}
+    path = "/products/NEW/stock"
+    with TestClient(app) as client:
+        first = client.post(path, headers=headers, json={"delta": 1})
+        assert first.status_code == 404
+        product = {"sku": "NEW", "name": "New product"}
+        assert client.post("/products", headers=unkeyed, json=product).status_code == 201
+        replay = client.post(path, headers=headers, json={"delta": 1})
+        assert replay.status_code == 404
+        assert replay.json() == first.json()
+        assert client.get("/products/NEW", headers=headers).json()["quantity"] == 0
+
+
+def test_failed_keyed_post_rolls_back_reservation_and_work(api_shop_database, monkeypatch):
+    shop, _, _, _, admin_url = api_shop_database
+    monkeypatch.setenv("APP_ENV", "development")
+    headers = {"X-Organisation-ID": str(shop), "Idempotency-Key": "rollback"}
+    product = {"sku": "RETRY", "name": "Retry me"}
+    create = PostgresProductRepository.create
+
+    def broken_create(repository, payload):
+        create(repository, payload)
+        raise RuntimeError("Work failed")
+
+    with TestClient(app) as client:
+        with monkeypatch.context() as patch:
+            patch.setattr(PostgresProductRepository, "create", broken_create)
+            with pytest.raises(RuntimeError, match="Work failed"):
+                client.post("/products", headers=headers, json=product)
+        with connect(make_url(admin_url)) as admin:
+            assert one(admin, "SELECT count(*) FROM products WHERE sku = 'RETRY'") == 0
+            assert one(admin, "SELECT count(*) FROM idempotency_keys WHERE key = 'rollback'") == 0
+        assert client.post("/products", headers=headers, json=product).status_code == 201
+
+
+def test_worker_prunes_only_expired_keys_across_shops(shops, migrated_db):
+    admin, org_a, org_b, _, _ = shops
+    admin.execute("""
+        INSERT INTO idempotency_keys
+            (organisation_id, key, request_method, request_path, request_hash, created_at, expires_at)
+        VALUES (%s, 'old-a', 'POST', '/products', 'hash', now() - interval '25 hours',
+                now() - interval '1 hour'),
+               (%s, 'old-b', 'POST', '/products', 'hash', now() - interval '26 hours',
+                now() - interval '2 hours')
+    """, (org_a, org_b))
+    admin.execute("""
+        INSERT INTO idempotency_keys (organisation_id, key, request_method, request_path, request_hash)
+        VALUES (%s, 'fresh', 'POST', '/products', 'hash')
+    """, (org_b,))
+    admin.commit()
+    with admin.transaction():
+        as_app(admin, org_a)
+        check(admin, "SELECT public.prune_expired_idempotency_keys()",
+              error=errors.InsufficientPrivilege)
+
+    database = create_engine(migrated_db, connect_args={"options": "-c role=inventory_worker"})
+    try:
+        with database.connect() as worker:
+            assert worker.execute(text("SELECT count(*) FROM public.idempotency_keys")).scalar() == 0
+        prune_expired_keys(database)
+    finally:
+        database.dispose()
+    assert admin.execute("SELECT key FROM idempotency_keys").fetchall() == [("fresh",)]

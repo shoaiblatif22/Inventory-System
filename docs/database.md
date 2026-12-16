@@ -20,23 +20,32 @@ erDiagram
     STOCK_TAKES |o--o{ STOCK_MOVEMENTS : reconciles
     ACCOUNTING_CONNECTIONS ||--o{ ACCOUNTING_MAPPINGS : defines
     ACCOUNTING_CONNECTIONS ||--o{ ACCOUNTING_SYNC_JOBS : receives
+    IDEMPOTENCY_KEYS {
+        uuid organisation_id PK, FK
+        text key PK
+        timestamptz expires_at "used by nightly cleanup"
+    }
 ```
 
 The 15 application tables live in `public`. Foreign keys between tenant-owned
 rows include `organisation_id`, and all application tables enforce row-level
 security for the runtime roles. Set the tenant at the start of a transaction
 using `SELECT set_config('app.organisation_id', '<uuid>', true)`. Without a tenant,
-no tenant rows are visible. The worker's outbox relay is the exception: it can
-read and update outbox messages across tenants; the relay query selects those due for delivery.
+no tenant rows are visible. The worker's outbox relay can read and update outbox
+messages across tenants; the relay query selects those due for delivery. The worker
+can also call `prune_expired_idempotency_keys()` across shops, but only to delete
+expired keys. It does not get cross-shop read access to the key table.
 
 The product API uses the existing policies through a FastAPI transaction
 dependency. The API connects as a dedicated login that inherits `inventory_app`,
 not as the schema owner or RDS master. The dependency sets the verified or
 local-development shop before handler queries. PostgreSQL clears the local
 setting at transaction end, and explicitly unscoped requests use an empty
-setting so policies deny tenant reads and writes. No schema change is needed.
+setting so policies deny tenant reads and writes. Keyed POSTs reserve the key,
+perform the work, and store the response in that same transaction.
 
 `pg_trgm` supports SKU and name search. The schema allows negative stock so a
 sale need not be blocked by a stale stock count.
 
 See the [versioned DDL](../schema.sql) and [bootstrap and upgrade instructions](../migrations/README.md).
+
