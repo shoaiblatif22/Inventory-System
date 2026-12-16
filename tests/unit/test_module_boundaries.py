@@ -45,6 +45,32 @@ def test_repository_layout():
     assert (ROOT / "docs/adr/0001-modular-monolith.md").is_file()
 
 
+@pytest.mark.parametrize(
+    ("heading", "points"),
+    [
+        pytest.param(
+            "Context",
+            ("does not yet need independent deployments", "deployment overhead"),
+            id="why-not-microservices-yet",
+        ),
+        pytest.param(
+            "When to revisit",
+            ("independent scaling or failure isolation", "deployments repeatedly block delivery"),
+            id="when-to-revisit-microservices",
+        ),
+    ],
+)
+def test_architecture_decision_documents_rationale_and_triggers(
+    heading: str, points: tuple[str, ...]
+):
+    adr = (ROOT / "docs/adr/0001-modular-monolith.md").read_text(encoding="utf-8")
+    _, found, remainder = adr.partition(f"\n## {heading}\n")
+    assert found, f"ADR is missing its {heading!r} section"
+    section = " ".join(remainder.split("\n## ", maxsplit=1)[0].split())
+    for point in points:
+        assert point in section, f"ADR section {heading!r} should explain {point!r}"
+
+
 def test_repository_import_contracts_pass():
     result = lint_imports(ROOT)
     assert result.returncode == 0, result.stdout + result.stderr
