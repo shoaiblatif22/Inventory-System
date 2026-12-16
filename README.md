@@ -67,6 +67,16 @@ Use a dedicated, non-owner `inventory_app` member login in the API's
 `DATABASE_URL`, not the migration owner or the RDS master. Tenant handlers share
 one transaction that sets `app.organisation_id` locally before querying data.
 
+## Product catalogue
+
+Prices are in pence and include VAT. `POST /products` needs `sku`, `name` and
+`price_pence`; `vat_rate` (`standard`, `reduced`, `zero`, `exempt`) defaults to
+`standard`. A SKU already used in the shop returns `409`; other shops are
+unaffected. `PATCH /products/{sku}` edits `name`, `price_pence`, `vat_rate` or
+`archived`; sale lines keep the price and VAT rate they were sold at.
+`GET /products` accepts `sku`, `archived`, `limit` (1–200, default 50) and
+`offset`.
+
 ## Retrying POST requests
 
 Send an optional `Idempotency-Key` header (1–255 characters) on `POST /products`

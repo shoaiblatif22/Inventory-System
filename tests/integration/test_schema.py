@@ -559,7 +559,10 @@ def test_product_routes_use_shop_sessions(api_shop_database, monkeypatch):
     monkeypatch.setenv("APP_ENV", "development")
     shop_a = {"X-Organisation-ID": str(org_a)}
     shop_b = {"X-Organisation-ID": str(org_b)}
-    product = {"sku": "SHOP-A", "name": "A widget", "quantity": 0}
+    product = {
+        "sku": "SHOP-A", "name": "A widget", "quantity": 0, "price_pence": 100,
+        "vat_rate": "standard", "archived": False,
+    }
     with TestClient(app) as client:
         assert client.post("/products", headers=shop_a, json=product).status_code == 201
         assert client.post("/products", headers=shop_a, json=product).status_code == 409
@@ -569,6 +572,12 @@ def test_product_routes_use_shop_sessions(api_shop_database, monkeypatch):
         }
         assert client.get("/products/SHOP-A", headers=shop_a).json() == {**product, "quantity": 5}
         assert client.get("/products/SHOP-A", headers=shop_b).status_code == 404
+        assert client.patch(
+            "/products/SHOP-A", headers=shop_b, json={"price_pence": 1}
+        ).status_code == 404
+        assert client.patch(
+            "/products/SHOP-A", headers=shop_a, json={"price_pence": 150}
+        ).json()["price_pence"] == 150
         assert [row["sku"] for row in client.get("/products", headers=shop_b).json()] == [
             "COKE-330",
         ]
@@ -586,11 +595,66 @@ def test_product_routes_use_shop_sessions(api_shop_database, monkeypatch):
             _runtime_engine(admin_url).dispose()
 
 
+def test_same_sku_can_be_created_in_another_shop(api_shop_database, monkeypatch):
+    org_a, org_b, _, _, _ = api_shop_database
+    monkeypatch.setenv("APP_ENV", "development")
+    product = {"sku": "SHARED", "name": "Shared", "price_pence": 100}
+    with TestClient(app) as client:
+        first = client.post("/products", headers={"X-Organisation-ID": str(org_a)}, json=product)
+        second = client.post("/products", headers={"X-Organisation-ID": str(org_b)}, json=product)
+        repeat = client.post("/products", headers={"X-Organisation-ID": str(org_a)}, json=product)
+
+    assert (first.status_code, second.status_code, repeat.status_code) == (201, 201, 409)
+
+
+def test_price_change_keeps_price_on_past_sale_lines(api_shop_database, monkeypatch):
+    org_a, _, _, _, admin_url = api_shop_database
+    monkeypatch.setenv("APP_ENV", "development")
+    shop = {"X-Organisation-ID": str(org_a)}
+    with TestClient(app) as client:
+        body = {"sku": "SOLD", "name": "Sold item", "price_pence": 100}
+        assert client.post("/products", headers=shop, json=body).status_code == 201
+        with connect(make_url(admin_url)) as admin:
+            product_id = one(admin, "SELECT id FROM products WHERE sku = 'SOLD' AND organisation_id = %s",
+                             (org_a,))
+            sale = one(admin, "INSERT INTO sales (organisation_id) VALUES (%s) RETURNING id", (org_a,))
+            sale_line(admin, org_a, sale, product_id, price=100)
+            admin.commit()
+
+            changed = client.patch("/products/SOLD", headers=shop, json={"price_pence": 250})
+
+            assert changed.json()["price_pence"] == 250
+            assert one(admin, "SELECT unit_price_pence FROM sale_lines WHERE product_id = %s",
+                       (product_id,)) == 100
+
+
+def test_product_list_paginates_and_filters_in_postgres(api_shop_database, monkeypatch):
+    org_a, _, _, _, _ = api_shop_database
+    monkeypatch.setenv("APP_ENV", "development")
+    shop = {"X-Organisation-ID": str(org_a)}
+    with TestClient(app) as client:
+        for sku in ("P-1", "P-2", "P-3"):
+            body = {"sku": sku, "name": "Item", "price_pence": 100}
+            assert client.post("/products", headers=shop, json=body).status_code == 201
+        archived = client.patch("/products/P-2", headers=shop, json={"archived": True})
+        assert archived.json()["archived"] is True
+
+        def skus(**params):
+            response = client.get("/products", headers=shop, params=params)
+            return [row["sku"] for row in response.json()]
+
+        assert skus(sku="P-1") == ["P-1"]
+        assert skus(archived=True) == ["P-2"]
+        assert "P-2" not in skus(archived=False)
+        assert skus(sku="P-1", limit=1) == ["P-1"]
+        assert skus(archived=True, limit=1, offset=1) == []
+
+
 def test_keyed_product_create_waits_for_in_flight_request(api_shop_database, monkeypatch):
     shop, _, login, _, admin_url = api_shop_database
     monkeypatch.setenv("APP_ENV", "development")
     headers = {"X-Organisation-ID": str(shop), "Idempotency-Key": "create-once"}
-    product = {"sku": "ONCE", "name": "A widget", "quantity": 0}
+    product = {"sku": "ONCE", "name": "A widget", "quantity": 0, "price_pence": 100}
     work_done, allow_commit = Event(), Event()
     create = PostgresProductRepository.create
     calls = []
@@ -631,7 +695,9 @@ def test_keyed_product_create_waits_for_in_flight_request(api_shop_database, mon
 
         original, replay = first.result(timeout=5), duplicate.result(timeout=5)
         assert original.status_code == replay.status_code == 201
-        assert original.json() == replay.json() == product
+        assert original.json() == replay.json() == {
+            **product, "vat_rate": "standard", "archived": False,
+        }
         assert original.content == replay.content
         assert len(calls) == 1
         assert one(admin, "SELECT count(*) FROM products WHERE sku = 'ONCE'") == 1
@@ -673,7 +739,7 @@ def test_keyed_post_replays_business_rejection(api_shop_database, monkeypatch):
     with TestClient(app) as client:
         first = client.post(path, headers=headers, json={"delta": 1})
         assert first.status_code == 404
-        product = {"sku": "NEW", "name": "New product"}
+        product = {"sku": "NEW", "name": "New product", "price_pence": 100}
         assert client.post("/products", headers=unkeyed, json=product).status_code == 201
         replay = client.post(path, headers=headers, json={"delta": 1})
         assert replay.status_code == 404
@@ -685,7 +751,7 @@ def test_failed_keyed_post_rolls_back_reservation_and_work(api_shop_database, mo
     shop, _, _, _, admin_url = api_shop_database
     monkeypatch.setenv("APP_ENV", "development")
     headers = {"X-Organisation-ID": str(shop), "Idempotency-Key": "rollback"}
-    product = {"sku": "RETRY", "name": "Retry me"}
+    product = {"sku": "RETRY", "name": "Retry me", "price_pence": 100}
     create = PostgresProductRepository.create
 
     def broken_create(repository, payload):
