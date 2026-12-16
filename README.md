@@ -4,18 +4,61 @@ Inventory management API for small and medium businesses.
 
 ## Get started
 
-Development and CI use Python 3.13. The stack is FastAPI, Pydantic v2 and
-SQLAlchemy 2; the current inventory store is in-memory and does not require a
-database.
+From the repository root, with Docker running and the Docker Compose plugin
+installed:
 
 ```sh
-python -m pip install -e '.[dev]'
-uvicorn app.main:app --reload
+docker compose up
 ```
 
-`GET /health` returns HTTP 200 with `{"status":"ok"}` when the API process is
-responding. It does not check storage readiness. Interactive OpenAPI docs are
-at `/docs` and the OpenAPI schema is at `/openapi.json`.
+The stack starts the API at <http://localhost:8000>, the background worker,
+PostgreSQL 18, and RabbitMQ. Open the RabbitMQ management UI at
+<http://localhost:15672> and sign in with `inventory` / `local-rabbitmq`.
+These credentials are for local development only.
+
+PostgreSQL initializes separate `inventory_app` and `inventory_worker` logins on
+an empty volume. Compose applies the Alembic migrations before starting the API
+and worker. PostgreSQL 18 stores its data in a named volume mounted at
+`/var/lib/postgresql`. The API still stores products in memory; the worker
+connects to RabbitMQ but does not yet process jobs.
+
+For a background start that waits for the services to be healthy:
+
+```sh
+docker compose up --wait --wait-timeout 120
+curl --fail http://localhost:8000/health
+```
+
+The startup target is two minutes, including image downloads and the local
+build. The smoke test below measures the full cold start. `GET /health` returns
+HTTP 200 with `{"status":"ok"}` when the API process is responding. Compose
+also checks database access with each service's own login; `/health` itself
+remains a liveness check. Interactive OpenAPI docs are at `/docs` and the
+OpenAPI schema is at `/openapi.json`.
+
+Use `docker compose down` to stop the stack and keep the PostgreSQL volume.
+Use `docker compose down --volumes` to delete local data and reinitialize on
+next start.
+
+## Run the tests
+
+With Docker running, run the full suite from the repository root. You do not
+need Python, PostgreSQL, RabbitMQ, or a running development stack:
+
+```sh
+docker compose -f docker/compose-smoke.yaml run --build --rm smoke
+```
+
+This is the same smoke-test command used by CI. The runner starts a private,
+empty Docker daemon in a privileged Linux container (so your Docker installation
+must allow privileged containers). It does not mount the host Docker socket or
+use your local stack's ports or volumes. Run it only from a trusted checkout.
+
+The runner's own setup is outside the startup measurement. Inside it, the test
+gives `docker compose up --wait` 120 seconds from invocation, including the
+Postgres and RabbitMQ image pulls and the application build. It reports the
+elapsed time, calls `/health` and the RabbitMQ management API, checks the volume,
+migration and separate database logins, and runs the rest of the Python suite.
 
 ## Repository layout
 
@@ -23,8 +66,9 @@ at `/docs` and the OpenAPI schema is at `/openapi.json`.
 - `app/modules/`: `catalogue`, `stock`, `till`, `stocktake`, `manual_entry`, and
   `integrations` feature packages.
 - `app/main.py`: FastAPI entry point and HTTP composition.
-- `worker/`: background worker entry points as needed.
-- `migrations/`: Alembic migrations when database storage is introduced.
+- `worker/`: background worker entry point.
+- `migrations/`: Alembic migrations. See the [database diagram](docs/database.md)
+  and [schema snapshot](schema.sql).
 - `tests/`: unit and integration tests.
 
 Use `app.modules.<feature>.service` to call another feature. Do not re-export
@@ -34,6 +78,9 @@ balances. See [ADR 0001](docs/adr/0001-modular-monolith.md) for the rationale an
 criteria for revisiting the architecture.
 
 ## Checks
+
+If preferred, install the development dependencies locally with Python 3.13
+(`python -m pip install -e '.[dev]'`), then run:
 
 ```sh
 ruff check .
