@@ -1,0 +1,17 @@
+# Agent pipeline config. See Toolkit: ai/agent_pipeline/README.md
+base_branch: main
+models:
+  ticket: anthropic:claude-haiku-5-5
+  coding: anthropic:claude-sonnet-5-5
+  integration: anthropic:claude-sonnet-5-5
+  validation: anthropic:claude-opus-5-5
+commands:
+  setup: pip install -e ".[dev]"
+  unit_tests: pytest tests/unit -q
+  integration_tests: pytest tests/integration -q
+  lint: ruff check .
+  timeout_seconds: 600
+limits:
+  unit: 3
+  integration: 3
+  validation: 2

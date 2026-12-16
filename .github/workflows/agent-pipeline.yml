@@ -1,0 +1,74 @@
+# Runs the Toolkit agent pipeline on this repo's story issues.
+# Only issues written by the repo owner are handled, so strangers can't spend the model API
+# budget on this public repo.
+name: agent-pipeline
+
+on:
+  issues:
+    types: [opened, edited, labeled]
+  pull_request:
+    types: [closed]
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+env:
+  TOOLKIT_REF: main
+
+jobs:
+  triage:
+    if: >-
+      github.event_name == 'issues' &&
+      github.event.issue.author_association == 'OWNER' &&
+      contains(github.event.issue.labels.*.name, 'story') &&
+      !contains(github.event.issue.labels.*.name, 'agent:in-progress') &&
+      !contains(github.event.issue.labels.*.name, 'agent:pr-open') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'agent:triage')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install agent pipeline
+        run: pip install "git+https://github.com/shoaiblatif22/Toolkit@${{ env.TOOLKIT_REF }}#subdirectory=ai/agent_pipeline"
+      - name: Check story
+        env:
+          AGENT_GITHUB_TOKEN: ${{ secrets.AGENT_GITHUB_TOKEN || github.token }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: agent-pipeline check "${{ github.event.issue.number }}"
+
+  build-next:
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issues' && github.event.action == 'labeled' && github.event.label.name == 'agent:ready') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.merged == true)
+    runs-on: ubuntu-latest
+    concurrency:
+      group: agent-pipeline-build
+      cancel-in-progress: false
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.AGENT_GITHUB_TOKEN || github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install agent pipeline
+        run: pip install "git+https://github.com/shoaiblatif22/Toolkit@${{ env.TOOLKIT_REF }}#subdirectory=ai/agent_pipeline"
+      - name: Build next story
+        env:
+          AGENT_GITHUB_TOKEN: ${{ secrets.AGENT_GITHUB_TOKEN || github.token }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          PIPELINE_WORKDIR: ${{ github.workspace }}
+        run: agent-pipeline next

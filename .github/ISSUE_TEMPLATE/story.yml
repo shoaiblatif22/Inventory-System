@@ -1,0 +1,60 @@
+name: Story
+description: A user story the agent pipeline can build
+title: "[Story]: "
+labels: ["story", "agent:triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Fill in every required section. The ticket agent checks the story, then the coding
+        agent picks up ready stories oldest first.
+  - type: textarea
+    id: story
+    attributes:
+      label: Story
+      description: As a <user>, I want <goal>, so that <benefit>.
+    validations:
+      required: true
+  - type: textarea
+    id: requirements
+    attributes:
+      label: Requirements
+      description: Functional and non-functional requirements, one per line.
+      placeholder: |
+        - Users can export invoices for a date range as CSV
+        - Export of 10,000 rows finishes in under 5 seconds
+    validations:
+      required: true
+  - type: textarea
+    id: user_flow
+    attributes:
+      label: User Interaction / Design / User Flow
+      description: Steps the user takes, screens or API calls, links to designs.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance_criteria
+    attributes:
+      label: Acceptance Criteria
+      description: One per line, in Given / When / Then form.
+      placeholder: |
+        - [ ] Given invoices exist in March, when I export March, then the CSV has one row per invoice
+        - [ ] Given no invoices in the range, when I export, then I see "Nothing to export"
+    validations:
+      required: true
+  - type: textarea
+    id: testing
+    attributes:
+      label: Testing
+      description: Unit tests expected, integration tests expected, any manual checks.
+    validations:
+      required: true
+  - type: input
+    id: depends_on
+    attributes:
+      label: Depends on
+      description: Issues that must be closed first, e.g. #12, #15
+  - type: textarea
+    id: out_of_scope
+    attributes:
+      label: Out of scope
