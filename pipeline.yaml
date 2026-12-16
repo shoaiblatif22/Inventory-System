@@ -1,10 +1,10 @@
 # Agent pipeline config. See Toolkit: ai/agent_pipeline/README.md
 base_branch: main
 models:
-  ticket: anthropic:claude-haiku-5-5
-  coding: anthropic:claude-sonnet-5-5
-  integration: anthropic:claude-sonnet-5-5
-  validation: anthropic:claude-opus-5-5
+  ticket: openai:gpt-6-luna
+  coding: openai:gpt-6.2-sol
+  integration: openai:gpt-6.2-sol
+  validation: openai:gpt-6.2-sol
 commands:
   setup: pip install -e ".[dev]"
   unit_tests: pytest tests/unit -q
