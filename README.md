@@ -33,7 +33,7 @@ curl --fail http://localhost:8000/health
 ```
 
 The startup target is two minutes, including image downloads and the local
-build. The smoke test below measures the full cold start. `GET /health` returns
+build. `GET /health` returns
 HTTP 200 with `{"status":"ok"}` when the API process is responding. Compose
 also checks database access with each service's own login; `/health` itself
 remains a liveness check. Interactive OpenAPI docs are at `/docs` and the
@@ -85,30 +85,18 @@ POST requests behave as before. Scans use `entry_id` instead of this header.
 
 ## Run the tests
 
-With Docker running, run the full suite from the repository root. You do not
-need Python, PostgreSQL, RabbitMQ, or a running development stack:
-
 ```sh
-docker compose -f docker/compose-smoke.yaml run --build --rm smoke
+pip install -e ".[dev]"
+pytest tests/unit -q
+docker compose up -d postgres
+for f in docker/postgres/*.sql; do docker compose exec -T postgres psql -U postgres -d inventory -f - < "$f"; done
+SCHEMA_TEST_DATABASE_URL=postgresql+psycopg://postgres:local-postgres@localhost:5432/inventory \
+  pytest tests/integration -q
 ```
 
-This is the same smoke-test command used by CI. The runner starts a private,
-empty Docker daemon in a privileged Linux container (so your Docker installation
-must allow privileged containers). It does not mount the host Docker socket or
-use your local stack's ports or volumes. Run it only from a trusted checkout.
-
-The runner's own setup is outside the startup measurement. Inside it, the test
-gives `docker compose up --wait` 120 seconds from invocation, including the
-Postgres and RabbitMQ image pulls and the application build. It reports the
-elapsed time, calls `/health` and the RabbitMQ management API, checks the volume,
-migration and separate database logins, and runs the rest of the Python suite.
-That includes all 63 schema behaviour checks from the design reference and the
-API shop isolation tests, run against disposable PostgreSQL 18 databases at
-Alembic head. To run those tests against a separate PostgreSQL 18 test server,
-bootstrap its roles first, then set `SCHEMA_TEST_DATABASE_URL` to a
-`postgresql+psycopg://…` admin URL and run `pytest tests/integration/test_schema.py`.
-The admin must be able to create and drop scratch databases and test logins,
-grant `inventory_app`, and act as both runtime group roles.
+The integration tests include the 63 schema behaviour checks, run against disposable
+PostgreSQL 18 databases at Alembic head. Without `SCHEMA_TEST_DATABASE_URL` the database
+tests are skipped. CI runs the same tests against a PostgreSQL 18 service container.
 
 ## Repository layout
 
