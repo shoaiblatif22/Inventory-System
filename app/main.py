@@ -8,29 +8,35 @@ from app.modules.catalogue.service import Product
 from app.modules.stock.service import (
     DuplicateSKUError,
     InsufficientStockError,
-    ProductRepository,
+    PostgresProductRepository,
+    ShopRequiredError,
     StockAdjustment,
 )
 from app.platform.health import router as health_router
+from app.platform.shop_session import ShopConnection
 
 app = FastAPI(title="Inventory System")
 app.include_router(health_router)
-_product_repository = ProductRepository()
 
 
-def get_product_repository() -> ProductRepository:
-    return _product_repository
+def get_product_repository(connection: ShopConnection) -> PostgresProductRepository:
+    return PostgresProductRepository(connection)
 
 
-Repository = Annotated[ProductRepository, Depends(get_product_repository)]
+Repository = Annotated[PostgresProductRepository, Depends(get_product_repository)]
 
 
-@app.post("/products", status_code=status.HTTP_201_CREATED)
+@app.post(
+    "/products", status_code=status.HTTP_201_CREATED,
+    responses={403: {"description": "No shop is available for this request"}},
+)
 def create_product(product: Product, repository: Repository) -> Product:
     try:
         return repository.create(product)
     except DuplicateSKUError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, "SKU already exists") from exc
+    except ShopRequiredError as exc:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Shop required") from exc
 
 
 @app.get("/products")

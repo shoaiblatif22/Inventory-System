@@ -20,11 +20,10 @@ CI runs import-linter on the checkout. The unit-test suite also verifies that
 import-linter rejects deliberately broken imports in temporary copies.
 
 Stock is the sole owner of writes to `stock_movements` and `quantity_on_hand`.
-Other features request stock changes through the stock service. Today, that
-service owns the in-memory balance (exposed as `quantity` in the HTTP API).
-Compose initializes an inventory schema that is not yet used for persistence.
-When persistence is introduced, keep the movement and balance update in one
-stock-owned transaction, and restrict writes to stock's persistence code.
+Other features request stock changes through the stock service. Stock persists
+product balances (exposed as `quantity` in the HTTP API) in the caller's
+shop-scoped transaction. Keep movement and balance updates in the same
+transaction, and restrict these writes to stock's persistence code.
 Import-linter enforces Python imports, not SQL permissions; database access
 controls should be addressed with the schema.
 
