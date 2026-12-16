@@ -81,7 +81,7 @@ def sale_line(conn, org, sale, product, *, entry=None, price=90):
 V2_TABLES = {
     "organisations", "products", "product_identifiers", "quick_keys", "sales", "sale_lines",
     "stock_takes", "stock_take_counts", "stock_movements", "idempotency_keys", "outbox", "inbox",
-    "accounting_connections", "accounting_mappings", "accounting_sync_jobs",
+    "accounting_connections", "accounting_mappings", "accounting_sync_jobs", "product_imports",
 }
 V2_INDEXES = {
     "products_name_trgm", "products_sku_trgm", "product_identifiers_product", "sale_lines_sale",

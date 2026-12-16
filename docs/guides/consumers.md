@@ -20,3 +20,6 @@ A consumer is a class with `name` (its queue and inbox name), `exchange`, `routi
   job failed with the error and rejects the message into the `dead-letter` queue.
 - on SIGTERM finishes and acknowledges the current message; messages not yet started go
   back to the queue.
+
+The first registered handler is `worker.handlers.product_import.ProductImportHandler`,
+which runs CSV product imports from the `catalogue.product_import` job queue.

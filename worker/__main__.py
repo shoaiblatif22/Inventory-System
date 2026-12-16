@@ -18,11 +18,12 @@ from worker import metrics, probes
 from worker.config import load_settings
 from worker.consumers import broker as consumers
 from worker.consumers.service import Consumer, Handler
+from worker.handlers.product_import import ProductImportHandler
 from worker.relay.broker import Publisher
 from worker.relay.service import OutboxRelay
 
 HEARTBEAT = Path("/tmp/inventory-worker.heartbeat")
-HANDLERS: Sequence[Handler] = ()  # register consumers here as features add them
+HANDLERS: Sequence[Handler] = (ProductImportHandler(),)  # register consumers here
 METRICS_INTERVAL = 15  # seconds
 
 
