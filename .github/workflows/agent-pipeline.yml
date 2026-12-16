@@ -58,6 +58,21 @@ jobs:
       group: agent-pipeline-build
       cancel-in-progress: false
     timeout-minutes: 120
+    # Same database as CI, so the agents' integration tests run against PostgreSQL
+    # instead of skipping (the validator rejects skipped evidence).
+    services:
+      postgres:
+        image: public.ecr.aws/docker/library/postgres:18
+        env:
+          POSTGRES_PASSWORD: local-postgres
+          POSTGRES_DB: inventory
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s
+          --health-retries 30
+    env:
+      SCHEMA_TEST_REQUIRED: "1"
+      SCHEMA_TEST_DATABASE_URL: postgresql+psycopg://postgres:local-postgres@localhost:5432/inventory
     steps:
       - uses: actions/checkout@v4
         with:
@@ -68,6 +83,10 @@ jobs:
           python-version: "3.12"
       - name: Install agent pipeline
         run: pip install "git+https://github.com/shoaiblatif22/Toolkit@${{ env.TOOLKIT_REF }}#subdirectory=ai/agent_pipeline"
+      - name: Bootstrap database roles
+        env:
+          PGPASSWORD: local-postgres
+        run: for f in docker/postgres/*.sql; do psql -h localhost -U postgres -d inventory -v ON_ERROR_STOP=1 -f "$f"; done
       # Keep LangGraph checkpoints between runs so a retry resumes from the failed stage.
       - name: Restore checkpoints
         uses: actions/cache/restore@v4
