@@ -68,6 +68,13 @@ jobs:
           python-version: "3.12"
       - name: Install agent pipeline
         run: pip install "git+https://github.com/shoaiblatif22/Toolkit@${{ env.TOOLKIT_REF }}#subdirectory=ai/agent_pipeline"
+      # Keep LangGraph checkpoints between runs so a retry resumes from the failed stage.
+      - name: Restore checkpoints
+        uses: actions/cache/restore@v4
+        with:
+          path: .agent-work/checkpoints.sqlite
+          key: agent-checkpoints-${{ github.run_id }}
+          restore-keys: agent-checkpoints-
       - name: Build next story
         env:
           AGENT_GITHUB_TOKEN: ${{ secrets.AGENT_GITHUB_TOKEN || github.token }}
@@ -75,3 +82,14 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           PIPELINE_WORKDIR: ${{ github.workspace }}
         run: agent-pipeline next
+      - name: Free the queue after a cancelled run
+        if: cancelled()
+        env:
+          AGENT_GITHUB_TOKEN: ${{ secrets.AGENT_GITHUB_TOKEN || github.token }}
+        run: agent-pipeline cancelled
+      - name: Save checkpoints
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .agent-work/checkpoints.sqlite
+          key: agent-checkpoints-${{ github.run_id }}
