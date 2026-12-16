@@ -7,6 +7,9 @@ models:
   validation: openai:gpt-6.2-sol
 reasoning:
   default: medium   # every agent; override per agent, e.g. validation: high
+# The backlog uses type labels; any of these plus agent:ready can be built.
+story_labels: ["type: story", "type: chore", "story"]
+
 commands:
   setup: pip install -e ".[dev]"
   unit_tests: pytest tests/unit -q
