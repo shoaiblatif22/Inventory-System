@@ -8,6 +8,11 @@ import pytest
 from worker import __main__ as worker
 
 
+@pytest.fixture(autouse=True)
+def no_metrics(monkeypatch):
+    monkeypatch.setattr(worker.metrics, "refresh", Mock())
+
+
 def test_worker_health_requires_a_recent_heartbeat(tmp_path: Path):
     heartbeat = tmp_path / "heartbeat"
     assert not worker.is_healthy(heartbeat)

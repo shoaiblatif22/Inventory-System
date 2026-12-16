@@ -9,6 +9,8 @@ from uuid import UUID
 from pydantic import BaseModel, Field, JsonValue
 from sqlalchemy import Connection, text
 
+from app.platform.observability import correlation_id
+
 _INSERT = text("""
     INSERT INTO public.outbox
         (organisation_id, exchange, routing_key, payload, correlation_id, available_at)
@@ -30,9 +32,11 @@ class OutboxMessage(BaseModel):
 
 
 def add_to_outbox(connection: Connection, message: OutboxMessage) -> UUID:
-    """Queue the message for the current shop. Returns its message ID."""
+    """Queue the message for the current shop. Returns its message ID. Without an explicit
+    correlation ID it carries the current request's."""
     row = connection.execute(_INSERT, {
         **message.model_dump(exclude={"payload"}),
+        "correlation_id": message.correlation_id or correlation_id.get(),
         "payload": json.dumps(message.payload),
     })
     message_id: UUID = row.scalar_one()

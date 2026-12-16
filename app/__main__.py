@@ -11,6 +11,7 @@ from app.modules.stock import controller as stock_controller
 from app.modules.stock.repository import ProductRepository
 from app.modules.stock.service import ProductService
 from app.platform.controller import router as platform_router
+from app.platform.observability import configure_logging, correlation_middleware
 from app.platform.shop_session import ShopConnection
 
 
@@ -20,6 +21,7 @@ def product_service(connection: ShopConnection) -> ProductService:
 
 def create_app() -> FastAPI:
     api = FastAPI(title="Inventory System")
+    api.middleware("http")(correlation_middleware)
     api.include_router(platform_router)
     api.include_router(stock_controller.create_router(product_service))
     return api
@@ -30,7 +32,8 @@ app = create_app()
 
 def main() -> None:
     settings = load_settings()
-    uvicorn.run(app, host=settings.api_host, port=settings.api_port)
+    configure_logging()
+    uvicorn.run(app, host=settings.api_host, port=settings.api_port, log_config=None)
 
 
 if __name__ == "__main__":

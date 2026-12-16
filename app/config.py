@@ -7,6 +7,7 @@ class Settings(BaseSettings):
     """Environment variables the API and its tools use (names are case-insensitive)."""
 
     database_url: str | None = None
+    amqp_url: str | None = None  # checked by /ready when set
     app_env: str = "production"
     api_host: str = "127.0.0.1"
     api_port: int = 8000

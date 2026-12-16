@@ -134,6 +134,23 @@ A consumer is a class with `name` (its queue and inbox name), `exchange`, `routi
 - on SIGTERM finishes and acknowledges the current message; messages not yet started go
   back to the queue.
 
+## Observability
+
+- **Correlation IDs:** every API request gets the caller's `X-Correlation-ID` header (a
+  UUID) or a new one, and returns it in the response. Messages that the request saves to
+  the outbox carry it as the AMQP `correlation_id`, and the worker logs with it while
+  processing them, so one ID links the API log, the message and the worker log.
+- **Logs:** the API and the worker write JSON lines with `time`, `level`, `logger`,
+  `message` and `correlation_id`.
+- **Probes:** the API has `GET /health` (liveness) and `GET /ready` (checks PostgreSQL and,
+  when `AMQP_URL` is set, RabbitMQ; 503 if either fails). The worker serves the same at
+  <http://localhost:8001/health> (main loop alive) and `/ready` (loop alive, PostgreSQL and
+  RabbitMQ reachable). Compose healthchecks use `/ready`.
+- **Metrics:** <http://localhost:8001/metrics> in Prometheus format, refreshed every 15s:
+  `inventory_queue_depth{queue}`, `inventory_dead_letter_queue_size`,
+  `inventory_outbox_oldest_unpublished_age_seconds`, `inventory_consumer_retries_total`
+  and `inventory_consumer_dead_letters_total` (by consumer).
+
 ## Run the tests
 
 ```sh
@@ -144,12 +161,13 @@ for f in docker/postgres/*.sql; do docker compose exec -T postgres psql -U postg
 SCHEMA_TEST_DATABASE_URL=postgresql+psycopg://postgres:local-postgres@localhost:5432/inventory \
 RABBITMQ_TEST_URL=amqp://inventory:local-rabbitmq@localhost:5672/%2F \
 RABBITMQ_TEST_CONTAINER=$(docker compose ps -q rabbitmq) \
+POSTGRES_TEST_CONTAINER=$(docker compose ps -q postgres) \
   pytest tests/integration -q
 ```
 
 The outbox relay tests publish to real RabbitMQ. One of them stops and restarts the
-`RABBITMQ_TEST_CONTAINER` container to simulate an outage; without that variable it is
-skipped.
+`RABBITMQ_TEST_CONTAINER` container to simulate an outage, and a readiness test does the
+same with `POSTGRES_TEST_CONTAINER`; without those variables they are skipped.
 
 The integration tests include the 63 schema behaviour checks, run against disposable
 PostgreSQL 18 databases at Alembic head. Without `SCHEMA_TEST_DATABASE_URL` the database
@@ -168,7 +186,8 @@ image push to `ghcr.io/shoaiblatif22/inventory-system` waits for a manual approv
   repository -> service -> controller.
 - `app/config.py`: settings (`DATABASE_URL`, `APP_ENV`, `API_HOST`, `API_PORT`), read with
   `pydantic-settings`. No other module reads the environment.
-- `app/platform/`: shared infrastructure; `controller.py` holds the health endpoint.
+- `app/platform/`: shared infrastructure; `controller.py` holds `/health` and `/ready`,
+  `observability.py` correlation IDs and JSON logs (also used by the worker).
 - `app/modules/<feature>/`: one package per feature, added when the feature is built.
   `controller.py` holds HTTP endpoints only, `service.py` holds business rules (no FastAPI
   or SQL types), and `repository.py` holds database access, passed into the service.
@@ -178,7 +197,8 @@ image push to `ghcr.io/shoaiblatif22/inventory-system` waits for a manual approv
   `worker/relay/` is the outbox relay: `repository.py` (outbox rows), `broker.py` (RabbitMQ
   topology and confirmed publishing) and `service.py` (the relay). `worker/consumers/` is the
   consumer framework: `broker.py` (deliveries and acks), `service.py` (inbox, retries, dead
-  letters) and `repository.py` (inbox and retry rows).
+  letters) and `repository.py` (inbox and retry rows). `probes.py` serves the worker's
+  `/health`, `/ready` and `/metrics`; `metrics.py` defines the Prometheus metrics.
 - `migrations/`: Alembic migrations. See the [database diagram](docs/database.md)
   and [schema snapshot](schema.sql).
 - `tests/`: unit and integration tests.

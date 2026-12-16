@@ -4,6 +4,7 @@ import argparse
 import signal
 import time
 from collections.abc import Sequence
+from functools import partial
 from pathlib import Path
 from threading import Event
 from types import FrameType
@@ -11,6 +12,9 @@ from types import FrameType
 import pika
 from sqlalchemy import Engine, create_engine, text
 
+from app.platform.observability import configure_logging
+from app.platform.readiness import postgres_ready, rabbitmq_ready
+from worker import metrics, probes
 from worker.config import load_settings
 from worker.consumers import broker as consumers
 from worker.consumers.service import Consumer, Handler
@@ -19,6 +23,7 @@ from worker.relay.service import OutboxRelay
 
 HEARTBEAT = Path("/tmp/inventory-worker.heartbeat")
 HANDLERS: Sequence[Handler] = ()  # register consumers here as features add them
+METRICS_INTERVAL = 15  # seconds
 
 
 def prune_expired_keys(database: Engine) -> None:
@@ -49,10 +54,14 @@ def run(
             channel = connection.channel()
             for handler in handlers:
                 consumers.start(channel, Consumer(database, handler), handler, stopping)
-        last_cleanup_day = None
+        monitor = connection.channel()
+        last_cleanup_day, last_metrics = None, 0.0
         while not stopping.is_set():
             connection.process_data_events(time_limit=1)
             relay.drain()
+            if time.monotonic() - last_metrics >= METRICS_INTERVAL:
+                metrics.refresh(monitor, database, [handler.name for handler in handlers])
+                last_metrics = time.monotonic()
             today = _utc_day()
             if last_cleanup_day is None or today > last_cleanup_day:
                 prune_expired_keys(database)
@@ -77,8 +86,17 @@ def main() -> int:
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
+    configure_logging()
     settings = load_settings()
-    database = create_engine(settings.database_url, connect_args={"connect_timeout": 2})
+    database = create_engine(
+        settings.database_url, pool_pre_ping=True, connect_args={"connect_timeout": 2},
+    )
+    probes.serve(
+        settings.probe_host, settings.probe_port,
+        alive=partial(is_healthy, HEARTBEAT),
+        ready=lambda: (is_healthy(HEARTBEAT) and postgres_ready(database)
+                       and rabbitmq_ready(settings.amqp_url)),
+    )
     try:
         run(settings.amqp_url, HEARTBEAT, stopping, database=database)
     finally:
