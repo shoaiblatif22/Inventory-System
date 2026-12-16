@@ -3,7 +3,12 @@ title: CI/CD
 sidebar_position: 1
 ---
 
-`.github/workflows/ci-cd.yml` calls the shared Toolkit template (build, test, Docker build,
-Docker push). Every push and PR is built and tested and its image is built. On `main` the
-image push to `ghcr.io/shoaiblatif22/inventory-system` waits for a manual approval in the
-`registry` environment (the run shows **Review deployments**).
+`.github/workflows/ci-cd.yml` calls the shared Toolkit template. On every push and PR:
+
+1. `build` installs the project and runs ruff, mypy and lint-imports, then builds the wheel.
+2. `unit-tests` (`tests/unit`, no services) and `integration-tests` (`tests/integration`,
+   against PostgreSQL 18 and RabbitMQ 4) run in parallel.
+3. Once both pass, `docker` builds the image and pushes it to
+   `ghcr.io/shoaiblatif22/inventory-system:<commit sha>`. Runs on `main` also push `:latest`.
+
+There is no approval step. Pull requests from forks build the image but can't push it.
