@@ -137,6 +137,39 @@ def test_compose_starts_healthy_services_and_runs_tests():
         compose(*psql, "-d", "postgres", "-f", "/docker-entrypoint-initdb.d/10-roles.sql")
         assert compose(*psql, "-d", "inventory", "-Atc", roles_query) == before
 
+        # Exercise the running API, its Compose-provided login and development setting.
+        org_a, org_b = uuid4(), uuid4()
+        compose(
+            *psql, "-d", "inventory", "-c",
+            "INSERT INTO public.organisations (id, name) VALUES "
+            f"('{org_a}', 'Shop A'), ('{org_b}', 'Shop B')",
+        )
+        products_url = "http://127.0.0.1:8000/products"
+        products = {
+            org_a: {"sku": "SMOKE-1", "name": "Shop A widget", "quantity": 1},
+            org_b: {"sku": "SMOKE-1", "name": "Shop B widget", "quantity": 2},
+        }
+        for org, product in products.items():
+            shop_header = {"X-Organisation-ID": str(org)}
+            request = Request(
+                products_url, data=json.dumps(product).encode(),
+                headers={**shop_header, "Content-Type": "application/json"},
+            )
+            with urlopen(request, timeout=5) as response:
+                assert response.status == 201
+                assert json.load(response) == product
+        for org, product in products.items():
+            request = Request(products_url, headers={"X-Organisation-ID": str(org)})
+            with urlopen(request, timeout=5) as response:
+                assert json.load(response) == [product]
+        with urlopen(products_url, timeout=5) as response:
+            assert json.load(response) == []
+        assert compose(
+            *psql, "-d", "inventory", "-Atc",
+            "SELECT quantity_on_hand FROM public.products "
+            "WHERE sku = 'SMOKE-1' ORDER BY quantity_on_hand",
+        ).splitlines() == ["1", "2"]
+
         # The existing CI integration job reaches the PostgreSQL tests through this runner.
         print(compose(
             "run", "--rm", "--no-deps",
