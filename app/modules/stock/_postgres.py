@@ -10,7 +10,7 @@ class ShopRequiredError(Exception):
     """No organisation is visible to this request."""
 
 
-def _product(row: Row[tuple[str, str, int]]) -> Product:
+def _product(row: Row[str, str, int]) -> Product:
     return Product(sku=row[0], name=row[1], quantity=row[2])
 
 
