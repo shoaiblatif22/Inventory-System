@@ -1,19 +1,14 @@
-"""Helpers for tests against disposable module databases at Alembic head."""
+"""Helpers for tests against disposable module databases migrated by Flyway."""
 
 import os
+import shlex
 import subprocess
-import sys
 from pathlib import Path
 
 import psycopg
 import pytest
-from alembic.config import Config
 
-ROOT = Path(__file__).resolve().parents[3]
-
-
-def config():
-    return Config(toml_file=str(ROOT / "pyproject.toml"))
+DATABASE = Path(__file__).resolve().parents[2] / "database"
 
 
 def connect(url, **kwargs):
@@ -22,11 +17,16 @@ def connect(url, **kwargs):
     )
 
 
-def upgrade_head():
-    result = subprocess.run(
-        [sys.executable, "-m", "alembic", "upgrade", "head"],
-        cwd=ROOT, check=False, capture_output=True, text=True, timeout=30,
-    )
+def migrate(url, module):
+    """Run the module's Flyway migrations on `url`. `FLYWAY_COMMAND` names the Flyway CLI
+    (default `flyway`); CI points it at the downloaded CLI."""
+    command = shlex.split(os.environ.get("FLYWAY_COMMAND", "flyway")) + [
+        f"-url=jdbc:postgresql://{url.host}:{url.port or 5432}/{url.database}",
+        f"-user={url.username}", f"-password={url.password}",
+        f"-locations=filesystem:{DATABASE / module}",
+        "migrate",
+    ]
+    result = subprocess.run(command, check=False, capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stdout + result.stderr
 
 

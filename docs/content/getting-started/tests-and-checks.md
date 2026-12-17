@@ -9,13 +9,15 @@ sidebar_position: 2
 pip install -e ".[dev]"
 pytest app/tests/unit -q
 docker compose up -d postgres
+export FLYWAY_COMMAND="docker run --rm --network host -v $PWD/app/database:/app/database:ro flyway/flyway:11"
 SCHEMA_TEST_DATABASE_URL=postgresql+psycopg://postgres:local-postgres@localhost:5432/postgres \
   pytest app/tests/integration -q
 ```
 
-Integration tests create a fresh pair of catalogue and stock databases per test and migrate
-them to Alembic head. They need the roles from `app/database/init.sql`, which Compose
-installs on a new volume. Without `SCHEMA_TEST_DATABASE_URL` the database tests are skipped.
+Integration tests migrate one template pair of catalogue and stock databases with Flyway at
+the start of the run, then copy it for each test. `FLYWAY_COMMAND` names the Flyway command
+line (default `flyway`; the example above runs it in Docker). The tests need the roles from
+`app/database/init.sql`, which Compose installs on a new volume. Without `SCHEMA_TEST_DATABASE_URL` the database tests are skipped.
 CI runs the same tests against a PostgreSQL 18 container.
 
 ## Checks

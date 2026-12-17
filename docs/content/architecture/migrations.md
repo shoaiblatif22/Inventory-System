@@ -11,20 +11,27 @@ without its last block and provision runtime logins yourself, each a member of `
 only. PostgreSQL does not rerun init scripts on an
 existing volume, so after pulling a change to them run `docker compose down -v` first.
 
-One Alembic history migrates both databases, and each keeps its own `alembic_version` table.
-Run `alembic upgrade head` from the repository root with both URLs set to the owner login:
+[Flyway](https://flywaydb.org) migrates each database from its own folder of plain SQL files:
+`app/database/catalogue/` and `app/database/stock/`. Files are named `V<number>__<description>.sql`
+(`V1__baseline.sql`, then `V2__add_something.sql`) and run once, in order. Flyway records them
+in a `flyway_schema_history` table in each database, so migrating again does nothing. See
+[ADR 0005](../adr/0005-flyway-over-alembic.md) for why it replaced Alembic.
+
+Compose runs one Flyway container per database before the API starts. To run it yourself,
+use the `flyway/flyway` image or the [command-line tool](https://documentation.red-gate.com/flyway/flyway-cli-and-api/download-and-installation),
+as the table owner:
 
 ```sh
 psql "$PGADMIN_DSN" -v ON_ERROR_STOP=1 -f app/database/init.sql
-export CATALOGUE_DATABASE_URL=postgresql+psycopg://postgres:…@host/catalogue
-export STOCK_DATABASE_URL=postgresql+psycopg://postgres:…@host/stock
-alembic upgrade head
+flyway -url=jdbc:postgresql://host/catalogue -user=postgres -password=… \
+  -locations=filesystem:app/database/catalogue migrate
+flyway -url=jdbc:postgresql://host/stock -user=postgres -password=… \
+  -locations=filesystem:app/database/stock migrate
 ```
 
 The owner must be able to install `pg_trgm` in the catalogue database. Runtime logins must not
-own the tables or have `BYPASSRLS`. Another upgrade at head is a no-op.
+own the tables or have `BYPASSRLS`.
 
-A revision's `upgrade(engine_name)` and `downgrade(engine_name)` receive `catalogue` or `stock`,
-so one revision can change either database or both. `0001_baseline` runs the SQL in
-`app/database/<module>/0001_baseline.sql`. For every schema change add a new revision and
-update the [database page](database.md); never edit a released revision or its SQL.
+For every schema change add a new `V<next>__description.sql` file in the module's folder and
+update the [database page](database.md). Never edit a migration that has been released:
+Flyway refuses to run if a file it already applied has changed.

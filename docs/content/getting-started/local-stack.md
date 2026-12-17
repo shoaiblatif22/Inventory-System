@@ -14,7 +14,7 @@ The stack starts the API at <http://localhost:8000> and PostgreSQL 18. These cre
 for local development only.
 
 On an empty volume, PostgreSQL creates the `catalogue` and `stock` databases, the
-`inventory_app` role and the API's login. Compose then runs `alembic upgrade head` to install
+`inventory_app` role and the API's login. Compose then runs Flyway to install
 each module's tables before starting the API. If your volume predates the split into module
 databases, run `docker compose down --volumes` first. For a staging or RDS database, see the
 [role bootstrap and upgrade instructions](../architecture/migrations.md). Data is isolated by

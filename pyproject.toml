@@ -9,7 +9,6 @@ description = "Inventory management SaaS for SMEs"
 requires-python = ">=3.12"
 classifiers = ["Programming Language :: Python :: 3.13"]
 dependencies = [
-    "alembic>=1.16,<2",
     "fastapi>=0.121",
     "jinja2>=3.1,<4",
     "psycopg[binary]>=3.2,<4",
@@ -26,9 +25,6 @@ dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.6", "mypy>=1.13", "import-linter>=2.
 [tool.hatch.build.targets.wheel]
 packages = ["app", "ui"]
 exclude = ["app/tests"]
-
-[tool.alembic]
-script_location = "%(here)s/app/database/migrations"
 
 [tool.pytest.ini_options]
 testpaths = ["app/tests"]

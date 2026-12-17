@@ -1,7 +1,7 @@
 -- Stock database: how many units of each product a shop holds.
 -- Products live in the catalogue database, so rows are keyed by SKU with no foreign key.
 -- A product with no row here has never been stocked and holds zero units.
--- Frozen DDL for revision 0001_baseline. Do not edit after release; add a new revision.
+-- Flyway migration V1. Never edit it once released: add V2__description.sql instead.
 CREATE FUNCTION public.current_organisation_id() RETURNS uuid
 LANGUAGE sql STABLE
 AS $$ SELECT NULLIF(current_setting('app.organisation_id', true), '')::uuid $$;

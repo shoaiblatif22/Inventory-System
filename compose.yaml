@@ -19,15 +19,30 @@ services:
       timeout: 3s
       retries: 30
 
-  migrate:
-    <<: *inventory
-    command: [alembic, upgrade, head]
+  # Flyway migrates each module's database from its own folder of SQL files.
+  migrate-catalogue: &migrate
+    image: flyway/flyway:11
+    command: [migrate]
     environment:
-      CATALOGUE_DATABASE_URL: postgresql+psycopg://postgres:local-postgres@postgres/catalogue
-      STOCK_DATABASE_URL: postgresql+psycopg://postgres:local-postgres@postgres/stock
+      FLYWAY_URL: jdbc:postgresql://postgres/catalogue
+      FLYWAY_USER: postgres
+      FLYWAY_PASSWORD: local-postgres
+      FLYWAY_LOCATIONS: filesystem:/flyway/sql
+    volumes:
+      - ./app/database/catalogue:/flyway/sql:ro
     depends_on:
       postgres:
         condition: service_healthy
+
+  migrate-stock:
+    <<: *migrate
+    environment:
+      FLYWAY_URL: jdbc:postgresql://postgres/stock
+      FLYWAY_USER: postgres
+      FLYWAY_PASSWORD: local-postgres
+      FLYWAY_LOCATIONS: filesystem:/flyway/sql
+    volumes:
+      - ./app/database/stock:/flyway/sql:ro
 
   api:
     <<: *inventory
@@ -39,7 +54,9 @@ services:
       CATALOGUE_DATABASE_URL: postgresql+psycopg://inventory_api:local-app@postgres/catalogue
       STOCK_DATABASE_URL: postgresql+psycopg://inventory_api:local-app@postgres/stock
     depends_on:
-      migrate:
+      migrate-catalogue:
+        condition: service_completed_successfully
+      migrate-stock:
         condition: service_completed_successfully
     ports:
       - "127.0.0.1:8000:8000"

@@ -3,14 +3,12 @@
 from uuid import uuid4
 
 import pytest
-from alembic import command
-from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 from psycopg import errors
 
 from app.__main__ import app
 from app.db import _runtime_engine
-from app.tests.integration.database import config, connect, upgrade_head
+from app.tests.integration.database import connect, migrate
 
 SHOP = "SELECT set_config('app.organisation_id', %s, true)"
 TABLES = {
@@ -30,17 +28,18 @@ def rls_tables(conn):
     """)}
 
 
-def test_head_installs_each_modules_tables_in_its_own_database(migrated_dbs):
-    head = ScriptDirectory.from_config(config()).get_current_head()
+def test_migrations_install_each_modules_tables_in_its_own_database(migrated_dbs):
     for module, url in migrated_dbs.items():
         with connect(url) as conn:
-            assert one(conn, "SELECT version_num FROM alembic_version") == head
+            assert conn.execute(
+                "SELECT version, success FROM flyway_schema_history WHERE version IS NOT NULL"
+            ).fetchall() == [("1", True)]
             assert rls_tables(conn) == TABLES[module]
-            assert not one(conn, "SELECT has_table_privilege('inventory_app', 'alembic_version', "
-                                 "'UPDATE')")
+            assert not one(conn, "SELECT has_table_privilege('inventory_app', "
+                                 "'flyway_schema_history', 'UPDATE')")
 
 
-def test_second_upgrade_changes_nothing(migrated_dbs):
+def test_migrating_again_changes_nothing(migrated_dbs):
     def snapshot():
         result = []
         for url in migrated_dbs.values():
@@ -50,19 +49,9 @@ def test_second_upgrade_changes_nothing(migrated_dbs):
         return result
 
     before = snapshot()
-    upgrade_head()
-    assert snapshot() == before
-
-
-def test_downgrade_and_reupgrade(migrated_dbs):
-    command.downgrade(config(), "base")
-    for url in migrated_dbs.values():
-        with connect(url) as conn:
-            assert rls_tables(conn) == set()
-    upgrade_head()
     for module, url in migrated_dbs.items():
-        with connect(url) as conn:
-            assert rls_tables(conn) == TABLES[module]
+        migrate(url, module)
+    assert snapshot() == before
 
 
 def test_app_role_sees_and_writes_only_its_shop(migrated_dbs):
