@@ -3,8 +3,6 @@ quantities from the stock database. Other features must request balance changes 
 
 from typing import Protocol
 
-from pydantic import BaseModel, Field
-
 from app.modules.catalogue.service import (
     BarcodeService,
     DuplicateSKUError,
@@ -17,6 +15,7 @@ from app.modules.catalogue.service import (
     UnknownBarcodeError,
 )
 from app.modules.catalogue.service import UnknownProductError as ProductNotFoundError
+from app.modules.stock.models import InsufficientStockError, StockAdjustment
 
 __all__ = [
     "DuplicateSKUError",
@@ -28,14 +27,6 @@ __all__ = [
     "StockStore",
     "UnknownBarcodeError",
 ]
-
-
-class InsufficientStockError(Exception):
-    """A stock adjustment would make the quantity negative."""
-
-
-class StockAdjustment(BaseModel):
-    delta: int = Field(strict=True)
 
 
 class StockStore(Protocol):
