@@ -5,7 +5,6 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 .import_linter_cache/
-.agent-work/
 docs/node_modules/
 docs/build/
 docs/.docusaurus/
