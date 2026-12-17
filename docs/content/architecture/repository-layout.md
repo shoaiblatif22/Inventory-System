@@ -16,9 +16,8 @@ Inside `app/`:
   repository -> service -> controller, and mounts the `ui` pages.
 - `config.py`: settings (`CATALOGUE_DATABASE_URL`, `STOCK_DATABASE_URL`, `APP_ENV`,
   `API_HOST`, `API_PORT`), read with `pydantic-settings`. No other module reads the environment.
-- `platform/`: shared infrastructure; `controller.py` holds `/health` and `/ready`,
-  `shop_session.py` the shop-scoped transaction for each module database, `database.py` the
-  Compose readiness probe, and `observability.py` correlation IDs and JSON logs.
+- `db.py`: the shop-scoped transaction for each module database, used by every endpoint.
+- `health.py`: `/health` (liveness) and `/ready` (checks both databases; 503 if either is down).
 - `modules/<feature>/`: one package per feature, added when the feature is built.
   `controller.py` holds HTTP endpoints only, `service.py` holds business rules (no FastAPI
   or SQL types), and `repository.py` holds database access, passed into the service.
