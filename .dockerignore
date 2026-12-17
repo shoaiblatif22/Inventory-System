@@ -1,6 +1,5 @@
 .github
 .gitignore
-.dockerignore
 .*_cache
 **/__pycache__/
 docs
