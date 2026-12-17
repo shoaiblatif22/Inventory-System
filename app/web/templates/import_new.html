@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% set section = "import" %}
+{% block title %}Import products{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Import products from CSV</h1></div>
+<p class="lead">Existing SKUs are updated and new SKUs are created. An import never changes stock.</p>
+<section class="card">
+  <form method="post" action="/back-office/imports" enctype="multipart/form-data">
+    <label class="field">CSV file
+      <input type="file" name="file" accept=".csv,text/csv" required {% if error %}aria-invalid="true"{% endif %}>
+      {% if error %}<span class="error">{{ error }}</span>{% endif %}
+    </label>
+    <p class="hint">UTF-8 CSV with a header row. Columns: <code>sku</code>, <code>name</code>, <code>price</code>
+      (pounds with VAT, e.g. 1.25), and optional <code>vat_rate</code> (standard, reduced, zero, exempt)
+      and <code>barcode</code>. Up to 5 MB.</p>
+    <div class="form-foot"><button class="button primary" type="submit">Import</button></div>
+  </form>
+</section>
+{% endblock %}

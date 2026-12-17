@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% set section = "import" %}
+{% block title %}Import{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Import products from CSV</h1></div>
+<div id="import"
+     {% if result.status == "pending" %}hx-get="/back-office/imports/{{ result.id }}" hx-trigger="every 1s"
+     hx-select="#import" hx-target="this" hx-swap="outerHTML"{% endif %}>
+  <section class="card">
+    {% if result.status == "pending" %}
+    <h2>Importing…</h2>
+    <p class="hint">This page updates on its own when the import finishes.</p>
+    {% elif result.status == "failed" %}
+    <h2 class="danger">The import failed</h2>
+    <p>{{ result.error or "Something went wrong reading the file." }}</p>
+    {% else %}
+    <h2>Imported{% if result.rejected %} with {{ result.rejected | length }} error{{ "s" if result.rejected | length != 1 }}{% endif %}</h2>
+    <dl class="stats">
+      <div><dt>Imported</dt><dd>{{ result.created + result.updated + result.unchanged }}</dd>
+        <dd class="hint">{{ result.created }} new, {{ result.updated }} updated, {{ result.unchanged }} unchanged</dd></div>
+      <div><dt>Failed</dt><dd class="{{ 'danger' if result.rejected }}">{{ result.rejected | length }}</dd>
+        <dd class="hint">not imported</dd></div>
+    </dl>
+    {% endif %}
+    {% if result.status != "pending" %}
+    <div class="form-foot">
+      <a class="button primary" href="/back-office/products">View products</a>
+      <a href="/back-office/imports/new">Import another file</a>
+    </div>
+    {% endif %}
+  </section>
+
+  {% if result.rejected %}
+  <h2 class="section-title">Row errors</h2>
+  <p class="hint">Fix these rows in the file and import it again. Row numbers count the header as row 1.</p>
+  <div class="card table-card">
+    <table>
+      <thead><tr><th>Row</th><th>Problem</th></tr></thead>
+      <tbody>
+        {% for row in result.rejected %}
+        <tr><td class="num-left">{{ row.line }}</td><td>{{ row.reason }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

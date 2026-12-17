@@ -1,5 +1,7 @@
 """API settings, read from the environment in one place."""
 
+from uuid import UUID
+
 from pydantic_settings import BaseSettings
 
 
@@ -9,6 +11,9 @@ class Settings(BaseSettings):
     database_url: str | None = None
     amqp_url: str | None = None  # checked by /ready when set
     app_env: str = "production"
+    # Development only: the shop used when a request names none, so the back office pages
+    # work in a browser before sign-in exists. Ignored outside APP_ENV=development.
+    dev_organisation_id: UUID | None = None
     api_host: str = "127.0.0.1"
     api_port: int = 8000
 

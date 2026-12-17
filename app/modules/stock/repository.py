@@ -44,14 +44,19 @@ class ProductRepository:
 
     def list_all(
         self, *, sku: str | None = None, archived: bool | None = None,
-        limit: int = 50, offset: int = 0,
+        limit: int = 50, offset: int = 0, search: str | None = None,
     ) -> list[Product]:
         return [_product(row) for row in self._connection.execute(text(f"""
             SELECT {_COLUMNS} FROM public.products
             WHERE (CAST(:sku AS text) IS NULL OR sku = :sku)
               AND (CAST(:archived AS boolean) IS NULL OR (archived_at IS NOT NULL) = :archived)
+              AND (CAST(:search AS text) IS NULL
+                   OR strpos(lower(sku), lower(:search)) > 0
+                   OR strpos(lower(name), lower(:search)) > 0)
             ORDER BY sku LIMIT :limit OFFSET :offset
-        """), {"sku": sku, "archived": archived, "limit": limit, "offset": offset})]
+        """), {
+            "sku": sku, "archived": archived, "search": search, "limit": limit, "offset": offset,
+        })]
 
     def get(self, sku: str) -> Product | None:
         row = self._connection.execute(text(f"""

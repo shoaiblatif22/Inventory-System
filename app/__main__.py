@@ -16,6 +16,7 @@ from app.modules.stock.service import ProductService
 from app.platform.controller import router as platform_router
 from app.platform.observability import configure_logging, correlation_middleware
 from app.platform.shop_session import ShopConnection
+from app.web import controller as web_controller
 
 
 def product_service(connection: ShopConnection) -> ProductService:
@@ -37,6 +38,8 @@ def create_app() -> FastAPI:
     api.include_router(catalogue_controller.create_import_router(import_service))
     api.include_router(catalogue_controller.create_router(barcode_service))
     api.include_router(stock_controller.create_router(product_service))
+    api.include_router(web_controller.create_router(product_service, barcode_service, import_service))
+    api.mount("/static", web_controller.static_files, name="static")
     return api
 
 

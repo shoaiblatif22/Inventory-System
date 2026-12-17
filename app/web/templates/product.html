@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% set section = "products" %}
+{% set errors = errors or {} %}
+{% set form = form or {"name": product.name, "price": "%.2f" | format(product.price_pence / 100) if product.price_pence is not none else "", "vat_rate": product.vat_rate.value} %}
+{% block title %}{{ product.name }}{% endblock %}
+{% block content %}
+<a class="back" href="/back-office/products">← Products</a>
+<div class="page-head">
+  <h1>{{ product.name }} <span class="mono sku">{{ product.sku }}</span></h1>
+  {% if product.archived %}<span class="tag">Archived</span>{% endif %}
+</div>
+
+<div class="columns">
+  <section class="card">
+    <h2>Details</h2>
+    <form method="post" action="/back-office/products/{{ product.sku | urlencode }}" novalidate>
+      <label class="field">Name
+        <input name="name" value="{{ form.name }}" required {% if errors.name %}aria-invalid="true"{% endif %}>
+        {% if errors.name %}<span class="error">{{ errors.name }}</span>{% endif %}
+      </label>
+      <label class="field">Price inc. VAT
+        <span class="money"><span>£</span><input name="price" value="{{ form.price }}" inputmode="decimal" required {% if errors.price %}aria-invalid="true"{% endif %}></span>
+        {% if errors.price %}<span class="error">{{ errors.price }}</span>{% endif %}
+      </label>
+      <fieldset class="field">
+        <legend>VAT rate</legend>
+        <div class="radios">
+          {% for rate, label in VAT_LABELS.items() %}
+          <label><input type="radio" name="vat_rate" value="{{ rate.value }}" {% if form.vat_rate == rate.value %}checked{% endif %}> {{ label }}</label>
+          {% endfor %}
+        </div>
+        {% if errors.vat_rate %}<span class="error">{{ errors.vat_rate }}</span>{% endif %}
+      </fieldset>
+      <div class="form-foot">
+        <button class="button primary" type="submit">Save changes</button>
+      </div>
+    </form>
+    <form class="form-foot end" method="post" action="/back-office/products/{{ product.sku | urlencode }}/archive">
+      <input type="hidden" name="archived" value="{{ 'false' if product.archived else 'true' }}">
+      <input type="hidden" name="return_to" value="detail">
+      <button class="link" type="submit">{{ "Restore product" if product.archived else "Archive product" }}</button>
+    </form>
+  </section>
+
+  <div class="stack">
+    <section class="card">
+      <h2>Stock on hand</h2>
+      <p class="big {% if product.quantity <= LOW_STOCK and not product.archived %}low{% endif %}">{{ product.quantity }}</p>
+      <form class="row" method="post" action="/back-office/products/{{ product.sku | urlencode }}/stock">
+        <input type="hidden" name="return_to" value="detail">
+        <label class="grow"><span class="sr-only">Units to add</span>
+          <input type="number" name="quantity" min="1" placeholder="Quantity" required {% if errors.quantity %}aria-invalid="true"{% endif %}>
+        </label>
+        <button class="button" type="submit">Add stock</button>
+      </form>
+      {% if errors.quantity %}<span class="error">{{ errors.quantity }}</span>{% endif %}
+    </section>
+
+    <section class="card">
+      <h2>Barcodes</h2>
+      <ul class="barcodes">
+        {% for b in barcodes %}
+        <li>
+          <span class="mono">{{ b.value }}</span>
+          {% if b.units_per_scan > 1 %}<span class="hint">{{ b.units_per_scan }} per scan</span>{% endif %}
+          <form method="post" action="/back-office/products/{{ product.sku | urlencode }}/barcodes/{{ b.value | urlencode }}/remove">
+            <button class="link danger" type="submit">Remove</button>
+          </form>
+        </li>
+        {% else %}
+        <li class="hint">No barcodes yet. Scan one into the box below.</li>
+        {% endfor %}
+      </ul>
+      <form class="row" method="post" action="/back-office/products/{{ product.sku | urlencode }}/barcodes">
+        <label class="grow"><span class="sr-only">Barcode</span>
+          <input class="mono" name="value" value="{{ barcode_value or '' }}" placeholder="Scan or type a barcode" autocomplete="off" {% if errors.value %}aria-invalid="true"{% endif %}>
+        </label>
+        <button class="button" type="submit">Add</button>
+      </form>
+      {% if errors.value %}<span class="error">{{ errors.value }}</span>{% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}

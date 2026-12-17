@@ -68,6 +68,14 @@ field. Some things to try:
     http://localhost:8000/products/imports
   ```
 
+## Back office pages
+
+Open <http://localhost:8000/> for the back office: the product list with search,
+add stock and archive, each product's details and barcodes, and CSV import with
+its results. Compose sets `DEV_ORGANISATION_ID` to the demo shop, so the pages
+show the demo data without any header. That setting only works with
+`APP_ENV=development`, until sign-in exists.
+
 Run the script again at any time to reset the demo shop. Other shops are left
 alone.
 

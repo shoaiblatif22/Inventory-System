@@ -58,3 +58,14 @@ def test_products_openapi_documents_development_header_and_missing_shop():
     assert not header["required"]
     assert "local development only" in header["description"]
     assert "403" in operation["responses"]
+
+
+def test_development_shop_setting_is_the_fallback_in_development_only(monkeypatch):
+    request = Request({"type": "http"})
+    default, header = uuid4(), uuid4()
+    monkeypatch.setenv("DEV_ORGANISATION_ID", str(default))
+    monkeypatch.delenv("APP_ENV", raising=False)
+    assert shop_session._request_shop(request) is None
+    monkeypatch.setenv("APP_ENV", "development")
+    assert shop_session._request_shop(request) == default
+    assert shop_session._request_shop(request, str(header)) == header
