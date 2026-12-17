@@ -1,8 +1,10 @@
-*
-!pyproject.toml
-!docker-entrypoint.sh
-!app/
-!app/**
-!ui/
-!ui/**
+.git
+.github
+.gitignore
+.dockerignore
+.*_cache
 **/__pycache__/
+docs
+compose.yaml
+Dockerfile
+app/tests
