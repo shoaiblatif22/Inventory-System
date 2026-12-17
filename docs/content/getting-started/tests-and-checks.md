@@ -14,7 +14,7 @@ SCHEMA_TEST_DATABASE_URL=postgresql+psycopg://postgres:local-postgres@localhost:
 ```
 
 Integration tests create a fresh pair of catalogue and stock databases per test and migrate
-them to Alembic head. They need the roles from `app/database/postgres/`, which Compose
+them to Alembic head. They need the roles from `app/database/init.sql`, which Compose
 installs on a new volume. Without `SCHEMA_TEST_DATABASE_URL` the database tests are skipped.
 CI runs the same tests against a PostgreSQL 18 container.
 

@@ -8,11 +8,10 @@ services:
   postgres:
     image: postgres:18
     environment:
-      POSTGRES_PASSWORD: local-postgres  # 10-roles.sql creates the catalogue and stock databases
+      POSTGRES_PASSWORD: local-postgres  # init.sql creates the catalogue and stock databases
     volumes:
       - postgres-data:/var/lib/postgresql
-      - ./app/database/postgres/10-roles.sql:/docker-entrypoint-initdb.d/10-roles.sql:ro
-      - ./app/database/postgres/20-local-logins.sql:/docker-entrypoint-initdb.d/20-local-logins.sql:ro
+      - ./app/database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
       # The temporary server used during initialization listens only on a Unix socket.
       test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, stock]
