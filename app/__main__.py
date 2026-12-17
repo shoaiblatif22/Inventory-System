@@ -7,7 +7,7 @@ import uvicorn
 from fastapi import FastAPI
 
 from app.config import load_settings
-from app.db import CatalogueConnection, StockConnection
+from app.database.db import CatalogueConnection, StockConnection
 from app.health import router as health_router
 from app.modules.catalogue import controller as catalogue_controller
 from app.modules.catalogue.repository import (
