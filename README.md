@@ -39,3 +39,5 @@ npm start
 
 CI builds the site on every pull request (broken links fail the build) and publishes it to
 GitHub Pages from `main`.
+
+AI was used for creating this project. 
