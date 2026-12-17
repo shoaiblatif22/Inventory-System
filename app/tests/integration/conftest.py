@@ -5,7 +5,7 @@ from psycopg import sql
 from sqlalchemy.engine import make_url
 
 from app.db import _runtime_engine
-from app.tests.integration.database import connect, required_url, upgrade_head
+from app.tests.integration.database import connect, migrate, required_url
 
 MODULES = ("catalogue", "stock")
 
@@ -15,30 +15,47 @@ def cluster():
     return make_url(required_url("SCHEMA_TEST_DATABASE_URL", "a PostgreSQL admin URL"))
 
 
-@pytest.fixture
-def empty_dbs(cluster, monkeypatch):
-    """A new, empty database per module, with the owner URLs in the environment."""
+@pytest.fixture(scope="session")
+def template_dbs():
+    """One migrated database per module, created once and copied for each test."""
+    url = make_url(required_url("SCHEMA_TEST_DATABASE_URL", "a PostgreSQL admin URL"))
     suffix = uuid4().hex
-    urls = {module: cluster.set(database=f"{module}_test_{suffix}") for module in MODULES}
-    with connect(cluster, autocommit=True) as admin:
-        for module, url in urls.items():
-            admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(url.database)))
-            monkeypatch.setenv(
-                f"{module.upper()}_DATABASE_URL", url.render_as_string(hide_password=False),
-            )
+    urls = {module: url.set(database=f"{module}_template_{suffix}") for module in MODULES}
+    with connect(url, autocommit=True) as admin:
         try:
+            for module, template in urls.items():
+                admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(template.database)))
+                migrate(template, module)
             yield urls
         finally:
-            for url in urls.values():
-                admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(
-                    sql.Identifier(url.database),
+            for template in urls.values():
+                admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
+                    sql.Identifier(template.database),
                 ))
 
 
 @pytest.fixture
-def migrated_dbs(empty_dbs):
-    upgrade_head()
-    return empty_dbs
+def migrated_dbs(cluster, template_dbs, monkeypatch):
+    """A fresh copy of each migrated database, with the owner URLs in the environment."""
+    suffix = uuid4().hex
+    urls = {module: cluster.set(database=f"{module}_test_{suffix}") for module in MODULES}
+    with connect(cluster, autocommit=True) as admin:
+        created = []
+        try:
+            for module, url in urls.items():
+                admin.execute(sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(
+                    sql.Identifier(url.database), sql.Identifier(template_dbs[module].database),
+                ))
+                created.append(url)
+                monkeypatch.setenv(
+                    f"{module.upper()}_DATABASE_URL", url.render_as_string(hide_password=False),
+                )
+            yield urls
+        finally:
+            for url in created:
+                admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(
+                    sql.Identifier(url.database),
+                ))
 
 
 @pytest.fixture

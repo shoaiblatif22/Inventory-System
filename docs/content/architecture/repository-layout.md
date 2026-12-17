@@ -24,8 +24,7 @@ Inside `app/`:
   Calls go controller -> service -> repository. Each module has its own database. Today:
   `catalogue` (products, barcodes and CSV imports, in the `catalogue` database) and `stock`
   (stock levels in the `stock` database, and the product endpoints, which combine both).
-- `database/`: `catalogue/` and `stock/` (each database's DDL), `migrations/` (Alembic,
-  configured under `[tool.alembic]` in `pyproject.toml`), `init.sql` (role and database
+- `database/`: `catalogue/` and `stock/` (each database's Flyway migrations), `init.sql` (role and database
   bootstrap) and `seed/` (demo shop). See [Databases](database.md).
 - `tests/`: `unit/` and `integration/` tests.
 
