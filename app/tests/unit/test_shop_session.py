@@ -30,20 +30,28 @@ def test_development_header_is_opt_in_and_validated(monkeypatch):
 
 @pytest.mark.parametrize("shop", [uuid4(), None])
 @pytest.mark.parametrize("valid_role", [True, False])
-def test_transaction_sets_local_shop_and_checks_login_before_yielding(monkeypatch, shop, valid_role):
+@pytest.mark.parametrize(("transaction_for", "variable"), [
+    (shop_session.catalogue_transaction, "CATALOGUE_DATABASE_URL"),
+    (shop_session.stock_transaction, "STOCK_DATABASE_URL"),
+])
+def test_transaction_sets_local_shop_and_checks_login_before_yielding(
+    monkeypatch, shop, valid_role, transaction_for, variable,
+):
     engine = MagicMock()
     connection = engine.begin.return_value.__enter__.return_value
     connection.execute.return_value.scalar_one.return_value = valid_role
-    monkeypatch.setattr(shop_session, "_runtime_engine", lambda url: engine)
-    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://inventory_api@db/inventory")
-    transaction = shop_session.shop_transaction(shop)
+    urls = []
+    monkeypatch.setattr(shop_session, "_runtime_engine", lambda url: urls.append(url) or engine)
+    monkeypatch.setenv(variable, f"postgresql+psycopg://inventory_api@db/{variable}")
+    transaction = transaction_for(shop)
     if valid_role:
         assert next(transaction) is connection
         with pytest.raises(StopIteration):
             next(transaction)
     else:
-        with pytest.raises(RuntimeError, match="non-owner inventory_app login"):
+        with pytest.raises(RuntimeError, match=f"{variable} must use a non-owner"):
             next(transaction)
+    assert urls == [f"postgresql+psycopg://inventory_api@db/{variable}"]
     config, login_check = connection.execute.call_args_list
     assert str(config.args[0]) == "SELECT set_config('app.organisation_id', :shop, true)"
     assert config.args[1] == {"shop": str(shop) if shop else ""}

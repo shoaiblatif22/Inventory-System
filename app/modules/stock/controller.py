@@ -4,9 +4,9 @@ from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import Response
 
-from app.modules.catalogue.service import NewProduct, Product, ProductChanges
+from app.modules.catalogue.service import NewProduct, Product, ProductChanges, ScannedProduct
 from app.modules.stock.service import (
     DuplicateSKUError,
     InsufficientStockError,
@@ -14,9 +14,8 @@ from app.modules.stock.service import (
     ProductService,
     ShopRequiredError,
     StockAdjustment,
+    UnknownBarcodeError,
 )
-from app.platform.idempotency import OptionalKey, idempotent_post
-from app.platform.shop_session import ShopConnection
 
 
 def create_router(get_service: Callable[..., ProductService]) -> APIRouter:
@@ -31,18 +30,13 @@ def create_router(get_service: Callable[..., ProductService]) -> APIRouter:
             409: {"description": "SKU already exists in this shop"},
         },
     )
-    def create_product(
-        product: NewProduct, service: Service, connection: ShopConnection, key: OptionalKey,
-    ) -> Product | JSONResponse:
-        def work() -> Product:
-            try:
-                return service.create(product)
-            except DuplicateSKUError as exc:
-                raise HTTPException(status.HTTP_409_CONFLICT, "SKU already exists") from exc
-            except ShopRequiredError as exc:
-                raise HTTPException(status.HTTP_403_FORBIDDEN, "Shop required") from exc
-
-        return idempotent_post(connection, key, status.HTTP_201_CREATED, work)
+    def create_product(product: NewProduct, service: Service) -> Product:
+        try:
+            return service.create(product)
+        except DuplicateSKUError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, "SKU already exists") from exc
+        except ShopRequiredError as exc:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Shop required") from exc
 
     @router.get("/products")
     def list_products(
@@ -53,6 +47,17 @@ def create_router(get_service: Callable[..., ProductService]) -> APIRouter:
         offset: Annotated[int, Query(ge=0)] = 0,
     ) -> list[Product]:
         return service.list_all(sku=sku, archived=archived, limit=limit, offset=offset)
+
+    @router.get(
+        "/products/by-barcode/{barcode}", response_model=ScannedProduct, tags=["barcodes"],
+        responses={404: {"description": "No product in this shop has this barcode"}},
+    )
+    def lookup(barcode: str, service: Service) -> ScannedProduct:
+        """Scanner lookup: the product and how many units one scan of this barcode counts as."""
+        try:
+            return service.lookup(barcode)
+        except UnknownBarcodeError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown barcode") from exc
 
     @router.get("/products/{sku}")
     def get_product(sku: str, service: Service) -> Product:
@@ -72,13 +77,13 @@ def create_router(get_service: Callable[..., ProductService]) -> APIRouter:
     @router.delete(
         "/products/{sku}", response_model=Product,
         responses={
-            200: {"description": "The product has stock or sales history, so it was archived"},
-            204: {"description": "The product had no history and was deleted"},
+            200: {"description": "The product has been stocked before, so it was archived"},
+            204: {"description": "The product was never stocked and was deleted"},
             404: {"description": "Product not found"},
         },
     )
     def retire_product(sku: str, service: Service) -> Product | Response:
-        """Archive a product with history, or delete it with its barcodes and quick keys.
+        """Archive a product that has ever been stocked, or delete it with its barcodes.
 
         Restore an archived product with PATCH {"archived": false}.
         """
@@ -89,18 +94,12 @@ def create_router(get_service: Callable[..., ProductService]) -> APIRouter:
         return archived or Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @router.post("/products/{sku}/stock", response_model=Product)
-    def adjust_stock(
-        sku: str, adjustment: StockAdjustment, service: Service,
-        connection: ShopConnection, key: OptionalKey,
-    ) -> Product | JSONResponse:
-        def work() -> Product:
-            try:
-                return service.adjust_stock(sku, adjustment.delta)
-            except ProductNotFoundError as exc:
-                raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found") from exc
-            except InsufficientStockError as exc:
-                raise HTTPException(422, "Stock cannot be negative") from exc
-
-        return idempotent_post(connection, key, status.HTTP_200_OK, work)
+    def adjust_stock(sku: str, adjustment: StockAdjustment, service: Service) -> Product:
+        try:
+            return service.adjust_stock(sku, adjustment.delta)
+        except ProductNotFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found") from exc
+        except InsufficientStockError as exc:
+            raise HTTPException(422, "Stock cannot be negative") from exc
 
     return router

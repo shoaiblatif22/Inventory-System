@@ -8,37 +8,24 @@ services:
   postgres:
     image: postgres:18
     environment:
-      POSTGRES_DB: inventory
-      POSTGRES_PASSWORD: local-postgres
+      POSTGRES_PASSWORD: local-postgres  # 10-roles.sql creates the catalogue and stock databases
     volumes:
       - postgres-data:/var/lib/postgresql
       - ./app/database/postgres/10-roles.sql:/docker-entrypoint-initdb.d/10-roles.sql:ro
       - ./app/database/postgres/20-local-logins.sql:/docker-entrypoint-initdb.d/20-local-logins.sql:ro
     healthcheck:
       # The temporary server used during initialization listens only on a Unix socket.
-      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, inventory]
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, stock]
       interval: 3s
       timeout: 3s
       retries: 30
-
-  rabbitmq:
-    image: rabbitmq:4-management
-    environment:
-      RABBITMQ_DEFAULT_USER: inventory
-      RABBITMQ_DEFAULT_PASS: local-rabbitmq
-    ports:
-      - "127.0.0.1:15672:15672"
-    healthcheck:
-      test: [CMD, rabbitmq-diagnostics, -q, check_port_connectivity]
-      interval: 5s
-      timeout: 5s
-      retries: 18
 
   migrate:
     <<: *inventory
     command: [alembic, upgrade, head]
     environment:
-      DATABASE_URL: postgresql+psycopg://postgres:local-postgres@postgres/inventory
+      CATALOGUE_DATABASE_URL: postgresql+psycopg://postgres:local-postgres@postgres/catalogue
+      STOCK_DATABASE_URL: postgresql+psycopg://postgres:local-postgres@postgres/stock
     depends_on:
       postgres:
         condition: service_healthy
@@ -50,38 +37,15 @@ services:
       APP_ENV: development
       DEV_ORGANISATION_ID: 00000000-0000-4000-8000-00000000d3e0  # demo shop, for the back office pages
       API_HOST: 0.0.0.0
-      DATABASE_URL: postgresql+psycopg://inventory_api:local-app@postgres/inventory
-      AMQP_URL: amqp://inventory:local-rabbitmq@rabbitmq:5672/%2F
+      CATALOGUE_DATABASE_URL: postgresql+psycopg://inventory_api:local-app@postgres/catalogue
+      STOCK_DATABASE_URL: postgresql+psycopg://inventory_api:local-app@postgres/stock
     depends_on:
       migrate:
         condition: service_completed_successfully
-      rabbitmq:
-        condition: service_healthy
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:
       test: [CMD-SHELL, "python -m app.platform.database && python -c \"from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/ready', timeout=5).close()\""]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  worker:
-    <<: *inventory
-    command: [python, -m, app.worker]
-    environment:
-      DATABASE_URL: postgresql+psycopg://inventory_worker_login:local-worker@postgres/inventory
-      AMQP_URL: amqp://inventory:local-rabbitmq@rabbitmq:5672/%2F
-      PROBE_HOST: 0.0.0.0
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
-      rabbitmq:
-        condition: service_healthy
-    ports:
-      - "127.0.0.1:8001:8001"  # /health, /ready and /metrics
-    restart: on-failure
-    healthcheck:
-      test: [CMD-SHELL, "python -c \"from urllib.request import urlopen; urlopen('http://127.0.0.1:8001/ready', timeout=5).close()\""]
       interval: 5s
       timeout: 5s
       retries: 10

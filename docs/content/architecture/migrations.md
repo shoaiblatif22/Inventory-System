@@ -3,37 +3,27 @@ title: Migrations and roles
 sidebar_position: 3
 ---
 
-Run the cluster role bootstrap once per PostgreSQL 18 server as a role
-administrator. It is safe to repeat against any database on the server: it
-creates missing `inventory_app` and `inventory_worker` group roles without
-altering existing roles. Provision runtime logins separately and grant each
-login membership in its own group only. Compose does both steps on a new volume
-using `app/database/postgres/10-roles.sql` and `app/database/postgres/20-local-logins.sql`.
-On an existing Compose volume, run those two scripts through `psql` as `postgres`
-before restarting the API and worker; PostgreSQL does not rerun init scripts on
-an initialized volume. Outside Compose, use only the first script and provision
-login credentials through your deployment process.
+Run the cluster bootstrap once per PostgreSQL server as a role administrator.
+`app/database/postgres/10-roles.sql` creates the `inventory_app` group role and the `catalogue`
+and `stock` databases if they are missing; it is safe to repeat. Provision runtime logins
+separately and make each a member of `inventory_app` only. Compose does both on a new volume,
+with `10-roles.sql` and `20-local-logins.sql`. PostgreSQL does not rerun init scripts on an
+existing volume, so after pulling a change to them run `docker compose down -v` first.
 
-After bootstrap, run `alembic upgrade head` with `DATABASE_URL` set to the
-migration owner's SQLAlchemy PostgreSQL URL (`postgresql+psycopg://…`). For
-example, if `PGADMIN_DSN` is a libpq DSN for the cluster administrator:
+One Alembic history migrates both databases, and each keeps its own `alembic_version` table.
+Run `alembic upgrade head` from the repository root with both URLs set to the owner login:
 
 ```sh
 psql "$PGADMIN_DSN" -v ON_ERROR_STOP=1 -f app/database/postgres/10-roles.sql
+export CATALOGUE_DATABASE_URL=postgresql+psycopg://postgres:…@host/catalogue
+export STOCK_DATABASE_URL=postgresql+psycopg://postgres:…@host/stock
 alembic upgrade head
 ```
 
-The migration owner must be able to install `pg_trgm` in `public` (or it must
-already be installed there). Neither runtime login should own the tables or have
-`BYPASSRLS`. Once the database is at head, another upgrade is a no-op.
+The owner must be able to install `pg_trgm` in the catalogue database. Runtime logins must not
+own the tables or have `BYPASSRLS`. Another upgrade at head is a no-op.
 
-Revision `0002_schema_v2` replaces the empty prototype table `inventory.products`.
-If it contains rows, the upgrade stops without deleting them: export the rows
-and decide which shop owns them before emptying the prototype and importing
-into v2. Downgrading to `0001_inventory` drops the v2 data and recreates the empty
-prototype; it does not remove shared roles or `pg_trgm`.
-
-For every schema change, add a new Alembic revision and update the
-[`schema.sql` snapshot](https://github.com/shoaiblatif22/Inventory-System/blob/main/app/database/schema.sql) and [database diagram](database.md).
-Never edit an already deployed revision or its SQL assets. The snapshot is
-for reference; use Alembic to install and track the schema.
+A revision's `upgrade(engine_name)` and `downgrade(engine_name)` receive `catalogue` or `stock`,
+so one revision can change either database or both. `0001_baseline` runs the SQL in
+`app/database/<module>/0001_baseline.sql`. For every schema change add a new revision and
+update the [database page](database.md); never edit a released revision or its SQL.

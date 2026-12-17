@@ -1,6 +1,7 @@
 from io import StringIO
 from pathlib import Path
 
+import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -8,31 +9,32 @@ from alembic.script import ScriptDirectory
 PYPROJECT = str(Path(__file__).resolve().parents[3] / "pyproject.toml")
 
 
-def test_initial_migration_renders_postgres_schema(monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://postgres@postgres/inventory")
+@pytest.fixture(autouse=True)
+def database_urls(monkeypatch):
+    monkeypatch.setenv("CATALOGUE_DATABASE_URL", "postgresql+psycopg://postgres@postgres/catalogue")
+    monkeypatch.setenv("STOCK_DATABASE_URL", "postgresql+psycopg://postgres@postgres/stock")
+
+
+def test_baseline_renders_one_schema_per_module_database():
     output = StringIO()
     command.upgrade(Config(toml_file=PYPROJECT, output_buffer=output), "head", sql=True)
     sql = output.getvalue()
-    assert "CREATE SCHEMA inventory" in sql
-    assert "CREATE TABLE inventory.products" in sql
-    assert "CHECK (quantity_on_hand >= 0)" in sql
-    assert "GRANT SELECT, INSERT, UPDATE, DELETE ON inventory.products TO inventory_app" in sql
-    assert "GRANT SELECT ON inventory.products TO inventory_worker" in sql
-    assert "CREATE TABLE public.organisations" in sql
-    assert "CREATE POLICY outbox_relay ON public.outbox TO inventory_worker" in sql
-    assert "CREATE FUNCTION public.prune_expired_idempotency_keys()" in sql
-    assert "REVOKE ALL ON FUNCTION public.prune_expired_idempotency_keys() FROM PUBLIC" in sql
-    assert (
-        "GRANT EXECUTE ON FUNCTION public.prune_expired_idempotency_keys() TO inventory_worker"
-        in sql
-    )
+    catalogue, stock = sql.split("CREATE TABLE alembic_version")[1:]
+    assert "CREATE TABLE public.products" in catalogue
+    assert "CREATE TABLE public.product_identifiers" in catalogue
+    assert "CREATE TABLE public.product_imports" in catalogue
+    assert "stock_levels" not in catalogue
+    assert "CREATE TABLE public.stock_levels" in stock
+    assert "public.products" not in stock
+    for module in (catalogue, stock):
+        assert "ENABLE ROW LEVEL SECURITY" in module
+        assert "TO inventory_app" in module
     assert "CREATE ROLE" not in sql
-    assert "ALTER ROLE" not in sql
-    assert "ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY" in sql
+    for removed in ("outbox", "inbox", "idempotency", "inventory_worker"):
+        assert removed not in sql
 
 
-def test_upgrade_at_head_renders_no_ddl(monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://postgres@postgres/inventory")
+def test_upgrade_at_head_renders_no_ddl():
     output = StringIO()
     cfg = Config(toml_file=PYPROJECT, output_buffer=output)
     head = ScriptDirectory.from_config(cfg).get_current_head()

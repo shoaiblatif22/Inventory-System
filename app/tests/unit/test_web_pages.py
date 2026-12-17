@@ -7,67 +7,43 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.modules.catalogue.service import (
-    Barcode,
     BarcodeService,
     ImportService,
-    ImportStatus,
     NewProduct,
     Product,
     ProductImport,
     RejectedRow,
-    ScannedProduct,
     VatRate,
 )
-from app.modules.stock.service import ProductService
-from app.tests.fakes import InMemoryProductStore
+from app.tests.fakes import (
+    InMemoryBarcodeStore,
+    InMemoryProductStore,
+    InMemoryStockStore,
+    product_service,
+)
 from ui import controller
-
-
-class InMemoryBarcodeStore:
-    def __init__(self, products: InMemoryProductStore) -> None:
-        self._products = products
-        self._ids: dict[UUID, str] = {}
-        self._owners: dict[str, str] = {}  # barcode -> SKU
-
-    def product_id(self, sku: str) -> UUID | None:
-        if not self._products.get(sku):
-            return None
-        found = next((key for key, value in self._ids.items() if value == sku), uuid4())
-        self._ids[found] = sku
-        return found
-
-    def add(self, product_id: UUID, barcode: Barcode) -> bool:
-        if barcode.value in self._owners:
-            return False
-        self._owners[barcode.value] = self._ids[product_id]
-        return True
-
-    def owner_name(self, value: str) -> str | None:
-        product = self._products.get(self._owners[value])
-        return product.name if product else None
-
-    def list_for(self, product_id: UUID) -> list[Barcode]:
-        sku = self._ids[product_id]
-        return [Barcode(value=value) for value, owner in self._owners.items() if owner == sku]
-
-    def remove(self, product_id: UUID, value: str) -> bool:
-        if self._owners.get(value) != self._ids[product_id]:
-            return False
-        del self._owners[value]
-        return True
-
-    def lookup(self, value: str) -> ScannedProduct | None:
-        return None
 
 
 class InMemoryImportStore:
     def __init__(self) -> None:
         self.imports: dict[UUID, ProductImport] = {}
 
-    def start(self, source: str) -> ProductImport | None:
-        started = ProductImport(id=uuid4(), status=ImportStatus.PENDING)
-        self.imports[started.id] = started
-        return started
+    def current_shop(self) -> UUID | None:
+        return uuid4()
+
+    def save(self, result: ProductImport) -> ProductImport:
+        saved = result.model_copy(update={"id": uuid4()})
+        self.imports[saved.id] = saved
+        return saved
+
+    def barcode_owner(self, barcode: str) -> str | None:
+        return None
+
+    def upsert(self, product: NewProduct) -> str:
+        return "created"
+
+    def add_barcode(self, sku: str, barcode: str) -> None:
+        pass
 
     def get(self, import_id: UUID) -> ProductImport | None:
         return self.imports.get(import_id)
@@ -75,22 +51,22 @@ class InMemoryImportStore:
 
 @pytest.fixture
 def stores():
-    products = InMemoryProductStore()
-    service = ProductService(products)
+    products, stock = InMemoryProductStore(), InMemoryStockStore()
+    service = product_service(products, stock)
     service.create(NewProduct(sku="COLA-330", name="Cola 330ml can", price_pence=90, quantity=48))
     service.create(NewProduct(
         sku="TEA-80", name="Tea bags x80", price_pence=275, vat_rate=VatRate.ZERO, quantity=8,
     ))
     service.create(Product(sku="OLD-1", name="Old stock", price_pence=10, archived=True))
-    return products, InMemoryBarcodeStore(products), InMemoryImportStore()
+    return products, InMemoryBarcodeStore(products), InMemoryImportStore(), stock
 
 
 @pytest.fixture
 def client(stores):
-    products, barcodes, imports = stores
+    products, barcodes, imports, stock = stores
     api = FastAPI()
     api.include_router(controller.create_router(
-        lambda: ProductService(products), lambda: BarcodeService(barcodes),
+        lambda: product_service(products, stock, barcodes), lambda: BarcodeService(barcodes),
         lambda: ImportService(imports),  # type: ignore[arg-type]
     ))
     api.mount("/static", controller.static_files, name="static")
@@ -130,7 +106,7 @@ def test_add_stock_from_list_redirects_with_message(client, stores):
     response = client.post("/back-office/products/TEA-80/stock", data={"quantity": "24"})
     assert response.status_code == 303
     assert response.headers["location"].startswith("/back-office/products?message=Added+24")
-    assert stores[0].get("TEA-80").quantity == 32
+    assert stores[3].levels["TEA-80"] == 32
 
 
 @pytest.mark.parametrize("quantity", ["0", "-3", "two", ""])
@@ -138,7 +114,7 @@ def test_add_stock_rejects_non_positive_quantity(client, stores, quantity):
     response = client.post("/back-office/products/TEA-80/stock", data={"quantity": quantity})
     assert response.status_code == 303
     assert "add=TEA-80" in response.headers["location"]
-    assert stores[0].get("TEA-80").quantity == 8
+    assert stores[3].levels["TEA-80"] == 8
 
 
 def test_archive_and_restore_keep_the_product(client, stores):
@@ -199,13 +175,13 @@ def test_barcode_with_spaces_is_rejected(client):
     assert "no spaces" in response.text
 
 
-def test_import_starts_and_redirects_to_its_progress_page(client, stores):
+def test_import_runs_and_redirects_to_its_result_page(client, stores):
     csv = b"sku,name,price\nCOLA-330,Cola,0.90\n"
     response = client.post("/back-office/imports", files={"file": ("p.csv", csv, "text/csv")})
     assert response.status_code == 303
     [started] = stores[2].imports
     assert response.headers["location"] == f"/back-office/imports/{started}"
-    assert 'hx-trigger="every 1s"' in client.get(response.headers["location"]).text
+    assert "1 new" in client.get(response.headers["location"]).text
 
 
 @pytest.mark.parametrize(("body", "error"), [
@@ -221,11 +197,11 @@ def test_import_errors_are_shown_on_the_form(client, body, error):
 
 def test_finished_import_shows_counts_and_row_errors(client, stores):
     done = ProductImport(
-        id=uuid4(), status=ImportStatus.DONE, created=9, updated=5,
+        id=uuid4(), created=9, updated=5,
         rejected=[RejectedRow(line=6, reason="price: Input should be a valid decimal")],
     )
     stores[2].imports[done.id] = done
     page = client.get(f"/back-office/imports/{done.id}").text
     assert "Imported with 1 error" in page and "9 new, 5 updated" in page
-    assert "valid decimal" in page and "every 1s" not in page
+    assert "valid decimal" in page
     assert client.get(f"/back-office/imports/{uuid4()}").status_code == 404

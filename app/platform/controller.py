@@ -6,7 +6,7 @@ from fastapi import APIRouter, Response
 from sqlalchemy import Engine, create_engine
 
 from app.config import load_settings
-from app.platform.readiness import postgres_ready, rabbitmq_ready
+from app.platform.readiness import postgres_ready
 
 router = APIRouter(tags=["platform"])
 
@@ -24,15 +24,14 @@ def health() -> dict[str, str]:
 
 @router.get(
     "/ready", summary="Check API readiness",
-    responses={503: {"description": "PostgreSQL or RabbitMQ is unreachable"}},
+    responses={503: {"description": "A module database is unreachable"}},
 )
 def ready(response: Response) -> dict[str, str]:
-    """Check PostgreSQL and, when `AMQP_URL` is set, RabbitMQ. Returns 503 if either fails."""
+    """Check each module's PostgreSQL database. Returns 503 if any fails."""
     settings = load_settings()
-    checks = {"postgres": settings.database_url is not None
-              and postgres_ready(_probe_engine(settings.database_url))}
-    if settings.amqp_url:
-        checks["rabbitmq"] = rabbitmq_ready(settings.amqp_url)
+    urls = {"catalogue": settings.catalogue_database_url, "stock": settings.stock_database_url}
+    checks = {name: url is not None and postgres_ready(_probe_engine(url))
+              for name, url in urls.items()}
     if not all(checks.values()):
         response.status_code = 503
     return {name: "ok" if passed else "unavailable" for name, passed in checks.items()}

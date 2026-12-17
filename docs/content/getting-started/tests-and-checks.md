@@ -8,22 +8,15 @@ sidebar_position: 2
 ```sh
 pip install -e ".[dev]"
 pytest app/tests/unit -q
-docker compose up -d postgres rabbitmq
-for f in app/database/postgres/*.sql; do docker compose exec -T postgres psql -U postgres -d inventory -f - < "$f"; done
-SCHEMA_TEST_DATABASE_URL=postgresql+psycopg://postgres:local-postgres@localhost:5432/inventory \
-RABBITMQ_TEST_URL=amqp://inventory:local-rabbitmq@localhost:5672/%2F \
-RABBITMQ_TEST_CONTAINER=$(docker compose ps -q rabbitmq) \
-POSTGRES_TEST_CONTAINER=$(docker compose ps -q postgres) \
+docker compose up -d postgres
+SCHEMA_TEST_DATABASE_URL=postgresql+psycopg://postgres:local-postgres@localhost:5432/postgres \
   pytest app/tests/integration -q
 ```
 
-The outbox relay tests publish to real RabbitMQ. One of them stops and restarts the
-`RABBITMQ_TEST_CONTAINER` container to simulate an outage, and a readiness test does the
-same with `POSTGRES_TEST_CONTAINER`; without those variables they are skipped.
-
-The integration tests include the 63 schema behaviour checks, run against disposable
-PostgreSQL 18 databases at Alembic head. Without `SCHEMA_TEST_DATABASE_URL` the database
-tests are skipped. CI runs the same tests against PostgreSQL 18 and RabbitMQ 4 containers.
+Integration tests create a fresh pair of catalogue and stock databases per test and migrate
+them to Alembic head. They need the roles from `app/database/postgres/`, which Compose
+installs on a new volume. Without `SCHEMA_TEST_DATABASE_URL` the database tests are skipped.
+CI runs the same tests against a PostgreSQL 18 container.
 
 ## Checks
 
@@ -49,7 +42,7 @@ catalogue import of `stock.repository` fails.
 20,000 products. Seed a shop against a running stack, then point k6 at the API:
 
 ```sh
-shop_id=$(docker compose exec -T postgres psql -U postgres -d inventory -Atq \
+shop_id=$(docker compose exec -T postgres psql -U postgres -d catalogue -Atq \
   -v products=20000 -f - < load/seed-catalogue.sql)
 k6 run --no-usage-report -e SHOP_ID=$shop_id -e PRODUCTS=20000 load/scanner-lookup.js
 ```
