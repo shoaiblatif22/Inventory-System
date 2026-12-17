@@ -12,8 +12,8 @@ services:
       POSTGRES_PASSWORD: local-postgres
     volumes:
       - postgres-data:/var/lib/postgresql
-      - ./docker/postgres/10-roles.sql:/docker-entrypoint-initdb.d/10-roles.sql:ro
-      - ./docker/postgres/20-local-logins.sql:/docker-entrypoint-initdb.d/20-local-logins.sql:ro
+      - ./app/database/postgres/10-roles.sql:/docker-entrypoint-initdb.d/10-roles.sql:ro
+      - ./app/database/postgres/20-local-logins.sql:/docker-entrypoint-initdb.d/20-local-logins.sql:ro
     healthcheck:
       # The temporary server used during initialization listens only on a Unix socket.
       test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, inventory]
@@ -67,7 +67,7 @@ services:
 
   worker:
     <<: *inventory
-    command: [python, -m, worker]
+    command: [python, -m, app.worker]
     environment:
       DATABASE_URL: postgresql+psycopg://inventory_worker_login:local-worker@postgres/inventory
       AMQP_URL: amqp://inventory:local-rabbitmq@rabbitmq:5672/%2F

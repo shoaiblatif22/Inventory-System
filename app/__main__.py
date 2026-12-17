@@ -16,7 +16,7 @@ from app.modules.stock.service import ProductService
 from app.platform.controller import router as platform_router
 from app.platform.observability import configure_logging, correlation_middleware
 from app.platform.shop_session import ShopConnection
-from app.web import controller as web_controller
+from ui import controller as web_controller
 
 
 def product_service(connection: ShopConnection) -> ProductService:

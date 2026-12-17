@@ -1,14 +1,7 @@
 *
 !pyproject.toml
-!alembic.ini
 !app/
 !app/**
-!worker/
-!worker/**
-!migrations/
-!migrations/**
-!tests/
-!tests/**
-!docs/
-!docs/**
+!ui/
+!ui/**
 **/__pycache__/

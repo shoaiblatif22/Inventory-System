@@ -20,7 +20,7 @@ jobs:
       lint-command: ruff check . && mypy && lint-imports
       build-command: python -m pip wheel --no-deps --wheel-dir dist .
       # unit-tests
-      unit-test-command: pytest tests/unit -q
+      unit-test-command: pytest app/tests/unit -q
       # integration-tests
       postgres-image: public.ecr.aws/docker/library/postgres:18  # Docker Hub pulls fail on runners
       postgres-db: inventory
@@ -35,8 +35,8 @@ jobs:
         RABBITMQ_TEST_CONTAINER=rabbitmq
         POSTGRES_TEST_CONTAINER=postgres
       integration-test-command: |
-        for f in docker/postgres/*.sql; do PGPASSWORD=local-postgres psql -h localhost -U postgres -d inventory -v ON_ERROR_STOP=1 -f "$f"; done
-        pytest tests/integration -q
+        for f in app/database/postgres/*.sql; do PGPASSWORD=local-postgres psql -h localhost -U postgres -d inventory -v ON_ERROR_STOP=1 -f "$f"; done
+        pytest app/tests/integration -q
       # docker: pushes :<sha> on every run, plus :latest on main
       docker-context: .
       dockerfile: Dockerfile

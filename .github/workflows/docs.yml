@@ -4,9 +4,9 @@ name: docs
 on:
   push:
     branches: [main]
-    paths: [docs/**, website/**, .github/workflows/docs.yml]
+    paths: [docs/**, .github/workflows/docs.yml]
   pull_request:
-    paths: [docs/**, website/**, .github/workflows/docs.yml]
+    paths: [docs/**, .github/workflows/docs.yml]
   workflow_dispatch:
 
 permissions:
@@ -21,20 +21,20 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: website
+        working-directory: docs
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: website/package-lock.json
+          cache-dependency-path: docs/package-lock.json
       - run: npm ci
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request'
         with:
-          path: website/build
+          path: docs/build
 
   deploy:
     needs: build

@@ -100,7 +100,7 @@ jobs:
       - name: Bootstrap database roles
         env:
           PGPASSWORD: local-postgres
-        run: for f in docker/postgres/*.sql; do psql -h localhost -U postgres -d inventory -v ON_ERROR_STOP=1 -f "$f"; done
+        run: for f in app/database/postgres/*.sql; do psql -h localhost -U postgres -d inventory -v ON_ERROR_STOP=1 -f "$f"; done
       # Keep LangGraph checkpoints between runs so a retry resumes from the failed stage.
       - name: Restore checkpoints
         uses: actions/cache/restore@v4
