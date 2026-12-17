@@ -4,8 +4,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import __main__ as main
+from app import db as shop_session
 from app.__main__ import app, product_service
-from app.platform import shop_session
 from app.tests.fakes import InMemoryProductStore, InMemoryStockStore
 from app.tests.fakes import product_service as fake_product_service
 

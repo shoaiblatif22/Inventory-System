@@ -4,7 +4,7 @@ import pytest
 from psycopg import sql
 from sqlalchemy.engine import make_url
 
-from app.platform.shop_session import _runtime_engine
+from app.db import _runtime_engine
 from app.tests.integration.database import connect, required_url, upgrade_head
 
 MODULES = ("catalogue", "stock")

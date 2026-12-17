@@ -12,5 +12,5 @@ built as a modular monolith with a separate database for each module.
 
 - **[Run it locally](getting-started/local-stack.md)** with Docker Compose.
 - **[Run the tests and checks](getting-started/tests-and-checks.md)**.
-- **Guides** explain the API's shop scoping and observability.
+- **Guides** explain the API's shop scoping.
 - **Architecture** covers the repository layout, database, migrations and decision records.

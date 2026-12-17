@@ -3,17 +3,25 @@
 from functools import cache
 
 from fastapi import APIRouter, Response
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Engine, create_engine, text
 
 from app.config import load_settings
-from app.platform.readiness import postgres_ready
 
-router = APIRouter(tags=["platform"])
+router = APIRouter(tags=["health"])
 
 
 @cache
 def _probe_engine(url: str) -> Engine:
     return create_engine(url, pool_pre_ping=True, connect_args={"connect_timeout": 2})
+
+
+def postgres_ready(database: Engine) -> bool:
+    try:
+        with database.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except Exception:  # noqa: BLE001  any failure means not ready
+        return False
+    return True
 
 
 @router.get("/health", summary="Check API liveness")
