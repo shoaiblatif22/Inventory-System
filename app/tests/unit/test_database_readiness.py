@@ -11,14 +11,14 @@ def test_database_probe_checks_schema_and_releases_connection(monkeypatch, datab
     connect = Mock(return_value=engine)
     monkeypatch.setattr(database, "create_engine", connect)
     connection = engine.connect.return_value.__enter__.return_value
-    url = "postgresql+psycopg://inventory_worker@postgres/inventory"
+    url = "postgresql+psycopg://inventory_api@postgres/catalogue"
 
     if database_ready:
-        database.check_database(url)
+        database.check_database(url, "SELECT sku FROM public.products LIMIT 0")
     else:
         connection.execute.side_effect = RuntimeError("schema not migrated")
         with pytest.raises(RuntimeError, match="schema not migrated"):
-            database.check_database(url)
+            database.check_database(url, "SELECT sku FROM public.products LIMIT 0")
 
     connect.assert_called_once_with(url, connect_args={"connect_timeout": 2})
     assert "FROM public.products" in str(connection.execute.call_args.args[0])

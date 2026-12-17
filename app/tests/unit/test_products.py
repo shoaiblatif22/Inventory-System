@@ -1,19 +1,30 @@
 import pytest
 from pydantic import ValidationError
 
-from app.modules.catalogue.service import NewProduct, Product, ProductChanges, VatRate
+from app.modules.catalogue.service import (
+    Barcode,
+    NewProduct,
+    Product,
+    ProductChanges,
+    UnknownBarcodeError,
+    VatRate,
+)
 from app.modules.stock.service import (
     DuplicateSKUError,
     InsufficientStockError,
     ProductNotFoundError,
-    ProductService,
 )
-from app.tests.fakes import InMemoryProductStore
+from app.tests.fakes import (
+    InMemoryBarcodeStore,
+    InMemoryProductStore,
+    InMemoryStockStore,
+    product_service,
+)
 
 
 @pytest.fixture
 def service():
-    return ProductService(InMemoryProductStore())
+    return product_service(InMemoryProductStore(), InMemoryStockStore())
 
 
 def test_create_and_get_product_with_default_quantity(service):
@@ -140,11 +151,9 @@ def test_adjust_stock_rejects_negative_result_without_mutating_product(service):
     assert service.get("ABC-1") == original
 
 
-def test_retire_archives_product_with_history():
-    store = InMemoryProductStore()
-    service = ProductService(store)
-    service.create(Product(sku="SOLD", name="Sold"))
-    store.history.add("SOLD")
+def test_retire_archives_product_that_was_ever_stocked(service):
+    service.create(Product(sku="SOLD", name="Sold", quantity=1))
+    service.adjust_stock("SOLD", -1)
 
     retired = service.retire("SOLD")
 
@@ -152,7 +161,7 @@ def test_retire_archives_product_with_history():
     assert service.get("SOLD").archived
 
 
-def test_retire_deletes_product_without_history(service):
+def test_retire_deletes_product_never_stocked(service):
     service.create(Product(sku="UNUSED", name="Unused"))
 
     assert service.retire("UNUSED") is None
@@ -163,3 +172,25 @@ def test_retire_deletes_product_without_history(service):
 def test_retire_unknown_product_is_not_found(service):
     with pytest.raises(ProductNotFoundError):
         service.retire("NOPE")
+
+
+def test_adjusting_unstocked_product_starts_from_zero(service):
+    service.create(Product(sku="NEW", name="New"))
+
+    with pytest.raises(InsufficientStockError):
+        service.adjust_stock("NEW", -1)
+    assert service.adjust_stock("NEW", 3).quantity == 3
+
+
+def test_barcode_lookup_includes_stock():
+    products, stock = InMemoryProductStore(), InMemoryStockStore()
+    barcodes = InMemoryBarcodeStore(products)
+    service = product_service(products, stock, barcodes)
+    service.create(Product(sku="COLA", name="Cola", quantity=12))
+    barcodes.add(barcodes.product_id("COLA"), Barcode(value="5000112637922"))
+
+    scanned = service.lookup("5000112637922")
+
+    assert (scanned.product.sku, scanned.product.quantity) == ("COLA", 12)
+    with pytest.raises(UnknownBarcodeError):
+        service.lookup("nope")

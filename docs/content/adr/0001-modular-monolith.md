@@ -12,20 +12,17 @@ observability and deployment overhead before there is a clear benefit.
 
 ## Decision
 
-Keep the features in separate Python packages in one application. The API and
-background worker can call a feature through `app.modules.<feature>.service`.
+Keep the features in separate Python packages in one application. Code outside a
+feature calls it through `app.modules.<feature>.service`.
 Keep persistence, implementation and package initializers private. `app/__main__.py`
 composes the HTTP application; `app/platform` holds shared infrastructure.
 CI runs import-linter on the checkout. The unit-test suite also verifies that
 import-linter rejects deliberately broken imports in temporary copies.
 
-Stock is the sole owner of writes to `stock_movements` and `quantity_on_hand`.
-Other features request stock changes through the stock service. Stock persists
-product balances (exposed as `quantity` in the HTTP API) in the caller's
-shop-scoped transaction. Keep movement and balance updates in the same
-transaction, and restrict these writes to stock's persistence code.
-Import-linter enforces Python imports, not SQL permissions; database access
-controls should be addressed with the schema.
+Stock is the sole owner of stock levels. Other features request stock changes
+through the stock service. Since [ADR 0004](0004-database-per-module.md) each
+module also has its own database, so data ownership is enforced by where the
+tables live, not only by imports.
 
 ## When to revisit
 

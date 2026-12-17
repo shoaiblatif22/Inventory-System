@@ -1,4 +1,4 @@
-"""Catalogue public API: models, barcode rules and CSV imports. Other features import from here."""
+"""Catalogue public API: products, barcode rules and CSV imports. Other features import from here."""
 
 import csv
 import io
@@ -11,8 +11,8 @@ from app.modules.catalogue.models import (
     Barcode,
     BarcodeInUseError,
     BarcodeKind,
+    DuplicateSKUError,
     ImportRow,
-    ImportStatus,
     InvalidImportError,
     NewProduct,
     Product,
@@ -34,14 +34,16 @@ __all__ = [
     "BarcodeKind",
     "BarcodeService",
     "BarcodeStore",
+    "DuplicateSKUError",
     "ImportService",
-    "ImportStatus",
     "ImportStore",
     "InvalidImportError",
     "NewProduct",
     "Product",
+    "ProductCatalogue",
     "ProductChanges",
     "ProductImport",
+    "ProductStore",
     "RejectedRow",
     "ScannedProduct",
     "ShopRequiredError",
@@ -50,6 +52,69 @@ __all__ = [
     "UnknownProductError",
     "VatRate",
 ]
+
+
+class ProductStore(Protocol):
+    """Product storage for the current shop. None where the row doesn't exist or wasn't written."""
+
+    def current_shop(self) -> UUID | None: ...
+
+    def create(self, shop: UUID, product: Product) -> Product | None: ...
+
+    def list_all(
+        self, *, sku: str | None, archived: bool | None, limit: int, offset: int,
+        search: str | None = None,
+    ) -> list[Product]:
+        """`search` keeps products whose SKU or name contains it, ignoring case."""
+        ...
+
+    def get(self, sku: str) -> Product | None: ...
+
+    def update(self, sku: str, changes: ProductChanges) -> Product | None: ...
+
+    def delete(self, sku: str) -> bool:
+        """Delete the product with its barcodes. False if it doesn't exist."""
+        ...
+
+
+class ProductCatalogue:
+    """Product details: name, price, VAT rate and archived state. Quantities belong to stock."""
+
+    def __init__(self, store: ProductStore) -> None:
+        self._store = store
+
+    def create(self, product: Product) -> Product:
+        shop = self._store.current_shop()
+        if shop is None:
+            raise ShopRequiredError
+        created = self._store.create(shop, product)
+        if created is None:
+            raise DuplicateSKUError(product.sku)
+        return created
+
+    def list_all(
+        self, *, sku: str | None = None, archived: bool | None = None,
+        limit: int = 50, offset: int = 0, search: str | None = None,
+    ) -> list[Product]:
+        return self._store.list_all(
+            sku=sku, archived=archived, limit=limit, offset=offset, search=search or None,
+        )
+
+    def get(self, sku: str) -> Product:
+        product = self._store.get(sku)
+        if product is None:
+            raise UnknownProductError(sku)
+        return product
+
+    def update(self, sku: str, changes: ProductChanges) -> Product:
+        product = self._store.update(sku, changes)
+        if product is None:
+            raise UnknownProductError(sku)
+        return product
+
+    def delete(self, sku: str) -> None:
+        if not self._store.delete(sku):
+            raise UnknownProductError(sku)
 
 
 class BarcodeStore(Protocol):
@@ -107,15 +172,13 @@ COLUMNS = REQUIRED_COLUMNS | {"vat_rate", "barcode"}
 class ImportStore(Protocol):
     """CSV import storage for the current shop."""
 
-    def start(self, source: str) -> ProductImport | None:
-        """Save a pending import and queue its job. None when no shop is visible."""
+    def current_shop(self) -> UUID | None: ...
+
+    def save(self, result: ProductImport) -> ProductImport:
+        """Record a finished import and return it with its ID."""
         ...
 
     def get(self, import_id: UUID) -> ProductImport | None: ...
-
-    def pending_source(self, import_id: UUID) -> str | None:
-        """The file of a pending import, locked until commit. None if absent or finished."""
-        ...
 
     def barcode_owner(self, barcode: str) -> str | None:
         """SKU of the product that has this barcode, if any."""
@@ -128,8 +191,6 @@ class ImportStore(Protocol):
     def add_barcode(self, sku: str, barcode: str) -> None:
         """Give the product this barcode unless it already has it."""
         ...
-
-    def finish(self, result: ProductImport) -> None: ...
 
 
 def _header(source: str) -> list[str]:
@@ -151,28 +212,14 @@ class ImportService:
     def __init__(self, store: ImportStore) -> None:
         self._store = store
 
-    def start(self, source: str) -> ProductImport:
-        """Check the header and queue the import. Rows are checked when the worker runs it."""
+    def run(self, source: str) -> ProductImport:
+        """Import every valid row and reject the rest with a reason, in this request."""
         missing = REQUIRED_COLUMNS - set(_header(source))
         if missing:
             raise InvalidImportError(f"Missing columns: {', '.join(sorted(missing))}")
-        started = self._store.start(source)
-        if started is None:
+        if self._store.current_shop() is None:
             raise ShopRequiredError
-        return started
-
-    def get(self, import_id: UUID) -> ProductImport:
-        found = self._store.get(import_id)
-        if found is None:
-            raise UnknownImportError(import_id)
-        return found
-
-    def run(self, import_id: UUID) -> ProductImport | None:
-        """Import every valid row; reject the rest with a reason. None if already finished."""
-        source = self._store.pending_source(import_id)
-        if source is None:
-            return None
-        result = ProductImport(id=import_id, status=ImportStatus.DONE)
+        result = ProductImport()
         counts = dict.fromkeys(UpsertResult, 0)
         seen: set[str] = set()
         reader = csv.reader(io.StringIO(source))
@@ -206,8 +253,11 @@ class ImportService:
             "updated": counts[UpsertResult.UPDATED],
             "unchanged": counts[UpsertResult.UNCHANGED],
         })
-        self._store.finish(finished)
-        return finished
+        return self._store.save(finished)
 
-    def fail(self, import_id: UUID, error: str) -> None:
-        self._store.finish(ProductImport(id=import_id, status=ImportStatus.FAILED, error=error))
+    def get(self, import_id: UUID) -> ProductImport:
+        found = self._store.get(import_id)
+        if found is None:
+            raise UnknownImportError(import_id)
+        return found
+

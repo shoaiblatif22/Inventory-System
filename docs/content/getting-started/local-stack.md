@@ -10,19 +10,15 @@ installed:
 docker compose up
 ```
 
-The stack starts the API at <http://localhost:8000>, the background worker,
-PostgreSQL 18, and RabbitMQ. Open the RabbitMQ management UI at
-<http://localhost:15672> and sign in with `inventory` / `local-rabbitmq`.
-These credentials are for local development only.
+The stack starts the API at <http://localhost:8000> and PostgreSQL 18. These credentials are
+for local development only.
 
-On an empty volume, PostgreSQL bootstraps the cluster-wide `inventory_app` and
-`inventory_worker` roles and creates separate API and worker logins. Compose then
-runs `alembic upgrade head` to install the 15-table tenant schema before starting
-those services. For an existing volume or a staging/RDS database, see the
-[role bootstrap and upgrade instructions](../architecture/migrations.md). PostgreSQL 18
-stores its data in a named volume mounted at `/var/lib/postgresql`. Products
-are stored in PostgreSQL and isolated by shop. The worker relays outbox messages to
-RabbitMQ and runs nightly idempotency-key cleanup.
+On an empty volume, PostgreSQL creates the `catalogue` and `stock` databases, the
+`inventory_app` role and the API's login. Compose then runs `alembic upgrade head` to install
+each module's tables before starting the API. If your volume predates the split into module
+databases, run `docker compose down --volumes` first. For a staging or RDS database, see the
+[role bootstrap and upgrade instructions](../architecture/migrations.md). Data is isolated by
+shop and kept in a named volume mounted at `/var/lib/postgresql`.
 
 For a background start that waits for the services to be healthy:
 
@@ -34,17 +30,17 @@ curl --fail http://localhost:8000/health
 The startup target is two minutes, including image downloads and the local
 build. `GET /health` returns
 HTTP 200 with `{"status":"ok"}` when the API process is responding. Compose
-also checks database access with each service's own login; `/health` itself
+also checks access to both databases with the API's login; `/health` itself
 remains a liveness check. Interactive OpenAPI docs are at `/docs` and the
 OpenAPI schema is at `/openapi.json`.
 
 ## Demo data for manual testing
 
-Load a demo shop with 18 products, barcodes (including a 12-can case barcode),
-quick keys, opening stock and one completed sale:
+Load a demo shop with 18 products, barcodes (including a 12-can case barcode) and opening
+stock. The script connects to the catalogue database and then to the stock database:
 
 ```sh
-docker compose exec -T postgres psql -U postgres -d inventory -f - < app/database/seed/demo-shop.sql
+docker compose exec -T postgres psql -U postgres -d catalogue -f - < app/database/seed/demo-shop.sql
 ```
 
 Then open <http://localhost:8000/docs>, choose an endpoint, click **Try it out**
@@ -55,11 +51,10 @@ field. Some things to try:
   discontinued `CHOC-XMAS`.
 - `GET /products/by-barcode/{barcode}` with `5000112637922` (one can) or
   `15000112637929` (a case of 12).
-- `DELETE /products/{sku}` on `COLA-ZERO` archives it, because it has stock
-  history; on `LIGHTER` it deletes it, because it has none.
-- Import `app/database/seed/demo-import.csv` (the worker must be running), then look up the
-  returned `id` with `GET /products/imports/{id}`: two products created, one
-  updated and two rejected rows. The body is raw CSV, which is easiest to send
+- `DELETE /products/{sku}` on `COLA-ZERO` archives it, because it has been
+  stocked; on `PHONE-CARD` it deletes it, because it never has.
+- Import `app/database/seed/demo-import.csv`. The response has the result: two products
+  created, one updated and two rejected rows. `GET /products/imports/{id}` shows it again. The body is raw CSV, which is easiest to send
   from a terminal:
 
   ```sh

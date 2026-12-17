@@ -1,4 +1,4 @@
-"""Transaction-scoped PostgreSQL access for FastAPI request handlers."""
+"""Shop-scoped (RLS) transactions on each module database for FastAPI request handlers."""
 
 from collections.abc import Iterator
 from functools import cache
@@ -8,19 +8,14 @@ from uuid import UUID
 from fastapi import Depends, Header, HTTPException, Request
 from sqlalchemy import Connection, Engine, create_engine, text
 
-from app.config import load_settings
+from app.config import Database, load_settings
 
-# Validate the login, not a role an administrator could switch into after connecting.
+# RLS only protects a login that doesn't own the tables, so refuse anything more powerful.
 _RUNTIME_LOGIN = text("""
     SELECT rolcanlogin AND NOT (rolsuper OR rolbypassrls OR rolcreaterole
                                OR rolcreatedb OR rolreplication)
        AND session_user = current_user
        AND pg_has_role(oid, 'inventory_app', 'USAGE')
-       AND NOT EXISTS (
-           SELECT FROM pg_catalog.pg_roles privileged
-           WHERE privileged.rolname IN ('inventory_worker', 'rds_superuser')
-             AND pg_has_role(login.oid, privileged.oid, 'MEMBER')
-       )
        AND NOT EXISTS (
            SELECT FROM pg_catalog.pg_class tables
            JOIN pg_catalog.pg_namespace ns ON ns.oid = tables.relnamespace
@@ -59,18 +54,31 @@ def _request_shop(
         raise HTTPException(422, "X-Organisation-ID must be a UUID") from exc
 
 
-def shop_transaction(
-    shop: Annotated[UUID | None, Depends(_request_shop)],
-) -> Iterator[Connection]:
-    with _runtime_engine(load_settings().require_database_url()).begin() as connection:
+def _shop_transaction(database: Database, shop: UUID | None) -> Iterator[Connection]:
+    with _runtime_engine(load_settings().require(database)).begin() as connection:
         # Explicitly clear the shop for anonymous requests, even on a reused connection.
         connection.execute(
             text("SELECT set_config('app.organisation_id', :shop, true)"),
             {"shop": str(shop) if shop is not None else ""},
         )
         if not connection.execute(_RUNTIME_LOGIN).scalar_one():
-            raise RuntimeError("API DATABASE_URL must use a non-owner inventory_app login")
+            raise RuntimeError(f"{database.upper()} must use a non-owner inventory_app login")
         yield connection
 
 
-ShopConnection = Annotated[Connection, Depends(shop_transaction, scope="function")]
+def catalogue_transaction(
+    shop: Annotated[UUID | None, Depends(_request_shop)],
+) -> Iterator[Connection]:
+    yield from _shop_transaction("catalogue_database_url", shop)
+
+
+def stock_transaction(
+    shop: Annotated[UUID | None, Depends(_request_shop)],
+) -> Iterator[Connection]:
+    yield from _shop_transaction("stock_database_url", shop)
+
+
+# One transaction per module database and request. They commit separately: there is no
+# transaction across databases, so services write to one database per step.
+CatalogueConnection = Annotated[Connection, Depends(catalogue_transaction, scope="function")]
+StockConnection = Annotated[Connection, Depends(stock_transaction, scope="function")]

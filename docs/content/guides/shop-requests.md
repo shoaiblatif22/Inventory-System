@@ -11,7 +11,7 @@ Sign-in is not implemented yet. Local Compose explicitly enables
 organisation. For example, create a disposable shop in the local database:
 
 ```sh
-shop_id=$(docker compose exec -T postgres psql -U postgres -d inventory -Atq \
+shop_id=$(docker compose exec -T postgres psql -U postgres -d catalogue -Atq \
   -c "INSERT INTO public.organisations (name) VALUES ('Demo shop') RETURNING id")
 curl --fail -H "X-Organisation-ID: $shop_id" http://localhost:8000/products
 ```
@@ -24,8 +24,9 @@ product lookup and stock adjustment return `404`, and creation returns `403`.
 `/health` does not require a shop or a database transaction.
 
 Use a dedicated, non-owner `inventory_app` member login in the API's
-`DATABASE_URL`, not the migration owner or the RDS master. Tenant handlers share
-one transaction that sets `app.organisation_id` locally before querying data.
+`CATALOGUE_DATABASE_URL` and `STOCK_DATABASE_URL`, not the migration owner or the RDS
+master. Each request opens one transaction per module database and sets
+`app.organisation_id` locally in each before querying data.
 
 ## Product catalogue
 
@@ -33,14 +34,13 @@ Prices are in pence and include VAT. `POST /products` needs `sku`, `name` and
 `price_pence`; `vat_rate` (`standard`, `reduced`, `zero`, `exempt`) defaults to
 `standard`. A SKU already used in the shop returns `409`; other shops are
 unaffected. `PATCH /products/{sku}` edits `name`, `price_pence`, `vat_rate` or
-`archived`; sale lines keep the price and VAT rate they were sold at.
+`archived`.
 `GET /products` accepts `sku`, `archived`, `limit` (1–200, default 50) and
 `offset`. It lists active products, or archived ones with `archived=true`.
 
-`DELETE /products/{sku}` never loses history. A product with sale lines, stock
-movements or stock-take counts is archived and returned with `200`. A product
-with none of those is deleted with its barcodes and quick keys and returns
-`204`. Restore an archived product with `PATCH /products/{sku}` and
+`DELETE /products/{sku}` never loses history. A product that has ever been stocked
+is archived and returned with `200`. A product that never has is deleted with its
+barcodes and returns `204`. Restore an archived product with `PATCH /products/{sku}` and
 `{"archived": false}`.
 
 ## Barcodes
@@ -65,8 +65,7 @@ whether to sell them.
 ## Importing products from CSV
 
 `POST /products/imports` takes a UTF-8 CSV file (up to 5 MB) as the request body
-with `Content-Type: text/csv`, and returns `202` with the import's `id` straight
-away. The worker then imports it in the background.
+with `Content-Type: text/csv`, imports it, and returns `201` with the result.
 
 ```sh
 curl -H "X-Organisation-ID: $shop_id" -H "Content-Type: text/csv" \
@@ -76,28 +75,11 @@ curl -H "X-Organisation-ID: $shop_id" -H "Content-Type: text/csv" \
 The header row needs `sku`, `name` and `price` (pounds with VAT, such as `1.25`
 or `£1.25`); `vat_rate` and `barcode` are optional. Header case and spaces don't
 matter, so `VAT rate` works. A missing column returns `422` before anything is
-queued. Rows with a SKU that already exists update its name, price and VAT rate,
+imported. Rows with a SKU that already exists update its name, price and VAT rate,
 so uploading the same file twice is safe.
 
-`GET /products/imports/{id}` shows `status` (`pending`, `done` or `failed`) and
-how many products were `created`, `updated` or `unchanged`. `rejected` lists
+The result has the import's `id` and how many products were `created`, `updated`
+or `unchanged`; `GET /products/imports/{id}` shows it again. `rejected` lists
 each row that was skipped, with its line number (the header is line 1) and
 reason: a bad value, a SKU repeated in the file, or a barcode that is already
 on another product.
-
-## Retrying POST requests
-
-Send an optional `Idempotency-Key` header (1–255 characters) on `POST /products`,
-`POST /products/{sku}/stock`, `POST /products/{sku}/barcodes` or
-`POST /products/imports`. Generate a new key for each intended operation.
-If the connection drops, resend the same key, path, and exact request body. The
-API replays the original status and JSON body, waiting for the original
-transaction if needed. Reusing a key in the same shop with a different path or
-body returns `422`. Keys are independent across shops.
-
-The API stores responses for validated, shop-scoped requests, including business
-rejections such as an existing SKU. Input validation errors are not stored. If
-an unexpected error rolls back the transaction, the retry can perform the work.
-The worker deletes keys at least 24 hours old at startup and at midnight UTC.
-After deletion a key no longer protects against duplicate work. Without a key,
-POST requests behave as before. Scans use `entry_id` instead of this header.

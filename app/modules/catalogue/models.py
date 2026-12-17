@@ -17,7 +17,8 @@ class VatRate(StrEnum):
 
 
 class Product(BaseModel):
-    """Immutable product snapshot; stock owns the persisted quantity."""
+    """Immutable product snapshot. The catalogue owns everything but `quantity`, which the
+    stock module fills in from its own database."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -76,6 +77,10 @@ class UnknownProductError(KeyError):
     """No visible product has this SKU."""
 
 
+class DuplicateSKUError(Exception):
+    """A product already exists with this SKU."""
+
+
 class BarcodeInUseError(Exception):
     """The barcode is already on a product in this shop."""
 
@@ -88,12 +93,6 @@ class UnknownBarcodeError(KeyError):
     """No visible product has this barcode."""
 
 
-class ImportStatus(StrEnum):
-    PENDING = "pending"
-    DONE = "done"
-    FAILED = "failed"
-
-
 class RejectedRow(BaseModel):
     """A CSV row that was not imported. `line` counts the header as line 1."""
 
@@ -104,13 +103,11 @@ class RejectedRow(BaseModel):
 class ProductImport(BaseModel):
     """Progress and outcome of a CSV product import."""
 
-    id: UUID
-    status: ImportStatus
+    id: UUID | None = None  # set once saved
     created: int = 0
     updated: int = 0
     unchanged: int = 0
     rejected: list[RejectedRow] = Field(default_factory=list)
-    error: str | None = None
 
 
 class ImportRow(BaseModel):

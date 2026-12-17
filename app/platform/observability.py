@@ -1,4 +1,4 @@
-"""Correlation IDs and JSON logs, shared by the API and the worker."""
+"""Correlation IDs and JSON logs, for the API."""
 
 import json
 import logging
@@ -35,7 +35,6 @@ def configure_logging(level: int = logging.INFO) -> None:
     handler = logging.StreamHandler()
     handler.setFormatter(JsonFormatter())
     logging.basicConfig(level=level, handlers=[handler], force=True)
-    logging.getLogger("pika").setLevel(logging.WARNING)  # logs every connection step at INFO
 
 
 def _incoming(value: str | None) -> UUID:

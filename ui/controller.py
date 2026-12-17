@@ -219,7 +219,7 @@ def create_router(
             error = "That file is larger than 5 MB."
         else:
             try:
-                started = imports.start(data.decode("utf-8-sig"))
+                finished = imports.run(data.decode("utf-8-sig"))
             except UnicodeDecodeError:
                 error = "That file isn't UTF-8 text. Save it as CSV UTF-8 and try again."
             except InvalidImportError as exc:
@@ -227,7 +227,7 @@ def create_router(
             except ShopRequiredError:
                 error = "No shop is selected, so there is nowhere to import to."
             else:
-                return _redirect(f"/back-office/imports/{started.id}")
+                return _redirect(f"/back-office/imports/{finished.id}")
         return page(request, "import_new.html", status.HTTP_422_UNPROCESSABLE_CONTENT, error=error)
 
     @router.get("/back-office/imports/{import_id}")

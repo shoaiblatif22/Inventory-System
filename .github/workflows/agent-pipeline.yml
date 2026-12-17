@@ -62,31 +62,20 @@ jobs:
     # checkpoint save was denied. Only the pipeline's own checkpoint file is cached here,
     # and only collaborators can trigger this job (labels, merges, schedule).
     cache-mode: write
-    # Same database and broker as CI, so the agents' integration tests run instead of
+    # Same database as CI, so the agents' integration tests run instead of
     # skipping (the validator rejects skipped evidence).
     services:
       postgres:
         image: public.ecr.aws/docker/library/postgres:18
         env:
           POSTGRES_PASSWORD: local-postgres
-          POSTGRES_DB: inventory
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s
           --health-retries 30
-      rabbitmq:
-        image: public.ecr.aws/docker/library/rabbitmq:4
-        env:
-          RABBITMQ_DEFAULT_USER: inventory
-          RABBITMQ_DEFAULT_PASS: local-rabbitmq
-        ports: ["5672:5672"]
-        options: >-
-          --health-cmd "bash -c '</dev/tcp/127.0.0.1/5672'" --health-interval 5s
-          --health-timeout 10s --health-retries 30
     env:
       SCHEMA_TEST_REQUIRED: "1"
-      SCHEMA_TEST_DATABASE_URL: postgresql+psycopg://postgres:local-postgres@localhost:5432/inventory
-      RABBITMQ_TEST_URL: amqp://inventory:local-rabbitmq@localhost:5672/%2F
+      SCHEMA_TEST_DATABASE_URL: postgresql+psycopg://postgres:local-postgres@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v4
         with:
@@ -100,7 +89,7 @@ jobs:
       - name: Bootstrap database roles
         env:
           PGPASSWORD: local-postgres
-        run: for f in app/database/postgres/*.sql; do psql -h localhost -U postgres -d inventory -v ON_ERROR_STOP=1 -f "$f"; done
+        run: for f in app/database/postgres/*.sql; do psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f "$f"; done
       # Keep LangGraph checkpoints between runs so a retry resumes from the failed stage.
       - name: Restore checkpoints
         uses: actions/cache/restore@v4

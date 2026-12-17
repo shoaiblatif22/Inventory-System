@@ -1,7 +1,7 @@
 # Inventory System
 
-Inventory management API for small and medium businesses: a FastAPI service and a background
-worker on PostgreSQL 18 and RabbitMQ.
+Inventory management API for small and medium businesses: one FastAPI app on PostgreSQL 18,
+with a separate database for each module (catalogue and stock).
 
 **Documentation:** <https://shoaiblatif22.github.io/Inventory-System/>. The Docusaurus site,
 pages included, is in [`docs/`](docs/).
@@ -13,14 +13,15 @@ docker compose up --wait --wait-timeout 120
 curl --fail http://localhost:8000/health
 ```
 
-The API is at <http://localhost:8000> (OpenAPI docs at `/docs`) and the worker's probes and
-metrics at <http://localhost:8001>. See [Run locally](docs/content/getting-started/local-stack.md) and
+The API is at <http://localhost:8000> (OpenAPI docs at `/docs`) and the back office at
+<http://localhost:8000/back-office/products>. See [Run locally](docs/content/getting-started/local-stack.md) and
 [Tests and checks](docs/content/getting-started/tests-and-checks.md).
 
 ## Layout
 
-- `app/`: the API, the worker, their unit and integration tests, and all database code
-  (migrations, role scripts, seed data).
+- `app/`: the API, its modules (`app/modules/catalogue`, `app/modules/stock`), unit and
+  integration tests, and all database code (each module's DDL, migrations, role scripts,
+  seed data).
 - `ui/`: the back office pages (Jinja + HTMX).
 - `docs/`: the documentation site.
 

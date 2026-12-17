@@ -1,15 +1,24 @@
-"""In-memory stand-in for the stock ProductStore, for tests without PostgreSQL."""
+"""In-memory stand-ins for the catalogue and stock stores, for tests without PostgreSQL."""
 
 from uuid import UUID, uuid4
 
-from app.modules.catalogue.service import Product, ProductChanges
+from app.modules.catalogue.service import (
+    Barcode,
+    BarcodeService,
+    Product,
+    ProductCatalogue,
+    ProductChanges,
+    ScannedProduct,
+)
+from app.modules.stock.service import ProductService
 
 
 class InMemoryProductStore:
+    """Catalogue products. Quantities are the stock store's, so they are not kept here."""
+
     def __init__(self, shop: UUID | None = None) -> None:
         self.shop = shop or uuid4()
         self._products: dict[str, Product] = {}
-        self.history: set[str] = set()
 
     def current_shop(self) -> UUID | None:
         return self.shop
@@ -17,7 +26,9 @@ class InMemoryProductStore:
     def create(self, shop: UUID, product: Product) -> Product | None:
         if product.sku in self._products:
             return None
-        self._products[product.sku] = Product.model_validate(product.model_dump())
+        self._products[product.sku] = Product.model_validate(
+            product.model_dump(exclude={"quantity"}),
+        )
         return self._products[product.sku]
 
     def list_all(
@@ -42,15 +53,73 @@ class InMemoryProductStore:
         self._products[sku] = updated
         return updated
 
-    def adjust_stock(self, sku: str, delta: int) -> Product | None:
-        product = self._products.get(sku)
-        if product is None or product.quantity + delta < 0:
+    def delete(self, sku: str) -> bool:
+        return self._products.pop(sku, None) is not None
+
+
+class InMemoryStockStore:
+    def __init__(self) -> None:
+        self.levels: dict[str, int] = {}
+
+    def quantities(self, skus: list[str]) -> dict[str, int]:
+        return {sku: self.levels[sku] for sku in skus if sku in self.levels}
+
+    def adjust(self, sku: str, delta: int) -> int | None:
+        quantity = self.levels.get(sku, 0) + delta
+        if quantity < 0:
             return None
-        self._products[sku] = product.model_copy(update={"quantity": product.quantity + delta})
-        return self._products[sku]
+        self.levels[sku] = quantity
+        return quantity
 
-    def has_history(self, sku: str) -> bool | None:
-        return None if sku not in self._products else sku in self.history
+    def has_record(self, sku: str) -> bool:
+        return sku in self.levels
 
-    def delete(self, sku: str) -> None:
-        self._products.pop(sku, None)
+
+class InMemoryBarcodeStore:
+    def __init__(self, products: InMemoryProductStore) -> None:
+        self._products = products
+        self._ids: dict[UUID, str] = {}
+        self._owners: dict[str, str] = {}  # barcode -> SKU
+
+    def product_id(self, sku: str) -> UUID | None:
+        if not self._products.get(sku):
+            return None
+        found = next((key for key, value in self._ids.items() if value == sku), uuid4())
+        self._ids[found] = sku
+        return found
+
+    def add(self, product_id: UUID, barcode: Barcode) -> bool:
+        if barcode.value in self._owners:
+            return False
+        self._owners[barcode.value] = self._ids[product_id]
+        return True
+
+    def owner_name(self, value: str) -> str | None:
+        product = self._products.get(self._owners[value])
+        return product.name if product else None
+
+    def list_for(self, product_id: UUID) -> list[Barcode]:
+        sku = self._ids[product_id]
+        return [Barcode(value=value) for value, owner in self._owners.items() if owner == sku]
+
+    def remove(self, product_id: UUID, value: str) -> bool:
+        if self._owners.get(value) != self._ids[product_id]:
+            return False
+        del self._owners[value]
+        return True
+
+    def lookup(self, value: str) -> ScannedProduct | None:
+        sku = self._owners.get(value)
+        product = self._products.get(sku) if sku else None
+        return ScannedProduct(barcode=value, units_per_scan=1, product=product) if product else None
+
+
+def product_service(
+    products: InMemoryProductStore, stock: InMemoryStockStore,
+    barcodes: InMemoryBarcodeStore | None = None,
+) -> ProductService:
+    return ProductService(
+        ProductCatalogue(products),
+        BarcodeService(barcodes or InMemoryBarcodeStore(products)),
+        stock,
+    )

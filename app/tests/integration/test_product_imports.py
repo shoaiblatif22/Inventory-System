@@ -1,22 +1,11 @@
-"""CSV product imports through the API, the outbox and the worker (issue #25)."""
-
-from time import monotonic
+"""CSV product imports through the API (issue #25)."""
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.__main__ import app
-from app.tests.integration.messaging import consume, declare, scalar
-from app.worker.handlers.product_import import ProductImportHandler
-from app.worker.relay.broker import Publisher
-from app.worker.relay.service import OutboxRelay
 
 HEADER = "SKU,Name,Price,VAT rate,Barcode\n"
-
-
-@pytest.fixture
-def shop(shop_api):
-    return shop_api[0]
 
 
 @pytest.fixture
@@ -25,34 +14,16 @@ def client(shop_api):
         yield client
 
 
-@pytest.fixture
-def worker(broker, worker_db, shop):
-    """Relays queued jobs and runs the import consumer until the import finishes."""
-    channel = broker()
-    publisher = Publisher(channel)
-    handler = ProductImportHandler()
-    declare(channel, handler)
-    channel.queue_purge(handler.name)  # drop jobs left by other test databases
-
-    def run(import_id):
-        OutboxRelay(worker_db, publisher).drain()
-        consume(channel, worker_db, handler, timeout=60, until=lambda: scalar(
-            worker_db, shop, "SELECT status FROM product_imports WHERE id = :i", i=import_id,
-        ) != "pending")
-
-    return run
+def upload(client, csv):
+    response = client.post("/products/imports", content=csv.encode(),
+                           headers={"Content-Type": "text/csv"})
+    assert response.status_code == 201, response.text
+    result = response.json()
+    assert client.get(f"/products/imports/{result['id']}").json() == result
+    return result
 
 
-def upload(client, worker, csv):
-    started = client.post("/products/imports", content=csv.encode(),
-                          headers={"Content-Type": "text/csv"})
-    assert started.status_code == 202, started.text
-    assert started.json()["status"] == "pending"
-    worker(started.json()["id"])
-    return client.get(f"/products/imports/{started.json()['id']}").json()
-
-
-def test_valid_rows_are_created_and_invalid_rows_reported(client, worker):
+def test_valid_rows_are_created_and_invalid_rows_reported(client):
     client.post("/products", json={"sku": "TAKEN", "name": "Taken", "price_pence": 1})
     client.post("/products/TAKEN/barcodes", json={"value": "999"})
     csv = HEADER + (
@@ -66,9 +37,9 @@ def test_valid_rows_are_created_and_invalid_rows_reported(client, worker):
         "\n"
     )
 
-    result = upload(client, worker, csv)
+    result = upload(client, csv)
 
-    assert (result["status"], result["created"], result["updated"]) == ("done", 2, 0)
+    assert (result["created"], result["updated"]) == (2, 0)
     assert [(row["line"], row["reason"]) for row in result["rejected"]] == [
         (4, "price: Decimal input should have no more than 2 decimal places"),
         (5, "sku: Field required"),
@@ -84,34 +55,27 @@ def test_valid_rows_are_created_and_invalid_rows_reported(client, worker):
     assert client.get("/products/CRISPS").json()["vat_rate"] == "zero"
 
 
-def test_uploading_again_updates_existing_skus_without_duplicates(client, worker, shop, worker_db):
+def test_uploading_again_updates_existing_skus_without_duplicates(client):
     first = HEADER + "COLA,Cola,0.90,,5000112637922\nCRISPS,Crisps,0.85,,\n"
     changed = HEADER + "COLA,Cola,0.95,,5000112637922\nCRISPS,Crisps,0.85,,\n"
 
-    assert upload(client, worker, first)["created"] == 2
-    again = upload(client, worker, first)
-    repriced = upload(client, worker, changed)
+    assert upload(client, first)["created"] == 2
+    again = upload(client, first)
+    repriced = upload(client, changed)
 
     assert (again["created"], again["updated"], again["unchanged"]) == (0, 0, 2)
     assert (repriced["created"], repriced["updated"], repriced["unchanged"]) == (0, 1, 1)
     assert client.get("/products/COLA").json()["price_pence"] == 95
-    assert scalar(worker_db, shop, "SELECT count(*) FROM products") == 2
-    assert scalar(worker_db, shop, "SELECT count(*) FROM product_identifiers") == 1
+    assert len(client.get("/products").json()) == 2
+    assert len(client.get("/products/COLA/barcodes").json()) == 1
 
 
-def test_large_file_returns_at_once_and_the_worker_imports_it(client, worker):
+def test_large_file_is_imported_in_one_request(client):
     csv = HEADER + "".join(f"SKU-{n},Product {n},1.{n % 100:02d},,BC{n}\n" for n in range(5000))
 
-    began = monotonic()
-    started = client.post("/products/imports", content=csv.encode(),
-                          headers={"Content-Type": "text/csv"})
-    elapsed = monotonic() - began
-    worker(started.json()["id"])
-    result = client.get(f"/products/imports/{started.json()['id']}").json()
+    result = upload(client, csv)
 
-    assert started.status_code == 202
-    assert elapsed < 1
-    assert (result["status"], result["created"], result["rejected"]) == ("done", 5000, [])
+    assert (result["created"], result["rejected"]) == (5000, [])
     assert client.get("/products/by-barcode/BC4999").json()["product"]["sku"] == "SKU-4999"
 
 

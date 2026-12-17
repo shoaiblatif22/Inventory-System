@@ -5,9 +5,9 @@ from fastapi.testclient import TestClient
 
 from app import __main__ as main
 from app.__main__ import app, product_service
-from app.modules.stock.service import ProductService
 from app.platform import shop_session
-from app.tests.fakes import InMemoryProductStore
+from app.tests.fakes import InMemoryProductStore, InMemoryStockStore
+from app.tests.fakes import product_service as fake_product_service
 
 
 def product_payload(sku="ABC-1", **overrides):
@@ -23,19 +23,22 @@ def product_body(sku="ABC-1", **overrides):
 
 @pytest.fixture
 def client(monkeypatch):
-    service = ProductService(InMemoryProductStore())
+    service = fake_product_service(InMemoryProductStore(), InMemoryStockStore())
     monkeypatch.setitem(app.dependency_overrides, product_service, lambda: service)
-    monkeypatch.setitem(app.dependency_overrides, shop_session.shop_transaction, lambda: MagicMock())
+    for transaction in (shop_session.catalogue_transaction, shop_session.stock_transaction):
+        monkeypatch.setitem(app.dependency_overrides, transaction, lambda: MagicMock())
     with TestClient(app) as client:
         yield client
 
 
 def test_product_lifecycle_uses_shared_repository_without_dependency_override(monkeypatch):
-    store = InMemoryProductStore()
+    products, stock = InMemoryProductStore(), InMemoryStockStore()
     engine = MagicMock()
-    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://inventory_api@postgres/inventory")
+    monkeypatch.setenv("CATALOGUE_DATABASE_URL", "postgresql+psycopg://inventory_api@db/catalogue")
+    monkeypatch.setenv("STOCK_DATABASE_URL", "postgresql+psycopg://inventory_api@db/stock")
     monkeypatch.setattr(shop_session, "_runtime_engine", lambda url: engine)
-    monkeypatch.setattr(main, "ProductRepository", lambda connection: store)
+    monkeypatch.setattr(main, "ProductRepository", lambda connection: products)
+    monkeypatch.setattr(main, "StockRepository", lambda connection: stock)
     updated = product_body(quantity=5)
 
     with TestClient(app) as client:

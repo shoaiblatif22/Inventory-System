@@ -1,4 +1,4 @@
-"""Helpers for tests against a disposable PostgreSQL 18 database at Alembic head."""
+"""Helpers for tests against disposable module databases at Alembic head."""
 
 import os
 import subprocess
