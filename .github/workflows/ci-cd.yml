@@ -22,7 +22,7 @@ jobs:
       # unit-tests
       unit-test-command: pytest app/tests/unit -q
       # integration-tests
-      postgres-image: public.ecr.aws/docker/library/postgres:18  # Docker Hub pulls fail on runners
+      postgres-image: mirror.gcr.io/library/postgres:18  # Docker Hub and ECR Public pulls hit limits on runners
       postgres-db: postgres
       postgres-password: local-postgres
       test-env: |
