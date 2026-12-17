@@ -37,7 +37,10 @@ class ProductStore(Protocol):
 
     def list_all(
         self, *, sku: str | None, archived: bool | None, limit: int, offset: int,
-    ) -> list[Product]: ...
+        search: str | None = None,
+    ) -> list[Product]:
+        """`search` keeps products whose SKU or name contains it, ignoring case."""
+        ...
 
     def get(self, sku: str) -> Product | None: ...
 
@@ -71,9 +74,11 @@ class ProductService:
 
     def list_all(
         self, *, sku: str | None = None, archived: bool | None = None,
-        limit: int = 50, offset: int = 0,
+        limit: int = 50, offset: int = 0, search: str | None = None,
     ) -> list[Product]:
-        return self._store.list_all(sku=sku, archived=archived, limit=limit, offset=offset)
+        return self._store.list_all(
+            sku=sku, archived=archived, limit=limit, offset=offset, search=search or None,
+        )
 
     def get(self, sku: str) -> Product:
         product = self._store.get(sku)

@@ -22,10 +22,13 @@ class InMemoryProductStore:
 
     def list_all(
         self, *, sku: str | None, archived: bool | None, limit: int, offset: int,
+        search: str | None = None,
     ) -> list[Product]:
+        needle = (search or "").lower()
         matching = [
             product for key, product in sorted(self._products.items())
             if sku in (None, key) and archived in (None, product.archived)
+            and (needle in key.lower() or needle in product.name.lower())
         ]
         return matching[offset:offset + limit]
 

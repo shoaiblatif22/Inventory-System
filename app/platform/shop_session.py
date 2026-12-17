@@ -48,12 +48,15 @@ def _request_shop(
     verified_shop: UUID | None = getattr(request.state, "organisation_id", None)
     if verified_shop is not None:
         return verified_shop
-    if load_settings().app_env == "development" and dev_shop is not None:
-        try:
-            return UUID(dev_shop)
-        except ValueError as exc:
-            raise HTTPException(422, "X-Organisation-ID must be a UUID") from exc
-    return None
+    settings = load_settings()
+    if settings.app_env != "development":
+        return None
+    if dev_shop is None:
+        return settings.dev_organisation_id
+    try:
+        return UUID(dev_shop)
+    except ValueError as exc:
+        raise HTTPException(422, "X-Organisation-ID must be a UUID") from exc
 
 
 def shop_transaction(

@@ -48,6 +48,7 @@ services:
     command: [python, -m, app]
     environment:
       APP_ENV: development
+      DEV_ORGANISATION_ID: 00000000-0000-4000-8000-00000000d3e0  # demo shop, for the back office pages
       API_HOST: 0.0.0.0
       DATABASE_URL: postgresql+psycopg://inventory_api:local-app@postgres/inventory
       AMQP_URL: amqp://inventory:local-rabbitmq@rabbitmq:5672/%2F

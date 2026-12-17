@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% set section = "products" %}
+{% block title %}Products{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Products</h1>
+  <a class="button" href="/back-office/imports/new">Import from CSV</a>
+</div>
+
+<form class="toolbar" method="get" action="/back-office/products" role="search"
+      hx-get="/back-office/products" hx-trigger="input changed delay:300ms from:input[name=q], search"
+      hx-select="#products" hx-target="#products" hx-swap="outerHTML" hx-push-url="true">
+  <label class="grow">
+    <span class="sr-only">Search products</span>
+    <input type="search" name="q" value="{{ q }}" placeholder="Search by SKU or name" autocomplete="off">
+  </label>
+  <input type="hidden" name="show" value="{{ show }}">
+  <noscript><button class="button" type="submit">Search</button></noscript>
+</form>
+<nav class="tabs" aria-label="Show">
+  {% for value, label in [("active", "Active"), ("archived", "Archived"), ("all", "All")] %}
+  <a href="?{{ {'q': q, 'show': value} | urlencode }}" {% if show == value %}aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+
+<div id="products" class="card table-card">
+  <table>
+    <thead>
+      <tr>
+        <th>SKU</th><th>Name</th><th class="num">Price</th><th class="wide">VAT</th>
+        <th class="num">Stock</th><th class="wide">Status</th><th><span class="sr-only">Actions</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for p in rows %}
+      <tr {% if p.archived %}class="muted"{% endif %}>
+        <td class="mono">{{ p.sku }}</td>
+        <td><a href="/back-office/products/{{ p.sku | urlencode }}">{{ p.name }}</a></td>
+        <td class="num">{{ p.price_pence | gbp }}</td>
+        <td class="wide">{{ VAT_LABELS[p.vat_rate].split(" ")[0] }}</td>
+        <td class="num"><span {% if p.quantity <= LOW_STOCK and not p.archived %}class="low"{% endif %}>{{ p.quantity }}</span></td>
+        <td class="wide">{% if p.archived %}<span class="tag">Archived</span>{% else %}Active{% endif %}</td>
+        <td class="actions">
+          {% if p.archived %}
+          <form method="post" action="/back-office/products/{{ p.sku | urlencode }}/archive">
+            <input type="hidden" name="archived" value="false">
+            <button class="link accent" type="submit">Restore</button>
+          </form>
+          {% else %}
+          <a class="accent" href="?{{ {'q': q, 'show': show, 'add': p.sku} | urlencode }}">Add stock</a>
+          <form method="post" action="/back-office/products/{{ p.sku | urlencode }}/archive">
+            <input type="hidden" name="archived" value="true">
+            <button class="link" type="submit">Archive</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% if adding == p.sku and not p.archived %}
+      <tr class="inline-form">
+        <td colspan="7">
+          <form method="post" action="/back-office/products/{{ p.sku | urlencode }}/stock">
+            <label>Add to {{ p.name }}
+              <input class="qty" type="number" name="quantity" min="1" value="1" required autofocus>
+            </label>
+            <span class="hint">Now {{ p.quantity }}</span>
+            <span class="spacer"></span>
+            <a href="?{{ {'q': q, 'show': show} | urlencode }}">Cancel</a>
+            <button class="button primary" type="submit">Add stock</button>
+          </form>
+        </td>
+      </tr>
+      {% endif %}
+      {% else %}
+      <tr><td colspan="7" class="empty">
+        {% if q %}No {{ "" if show == "all" else show }} products match “{{ q }}”.{% else %}No {{ "" if show == "all" else show }} products yet.{% endif %}
+      </td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+<p class="footnote">Prices include VAT. Stock in <span class="low">amber</span> is at or below {{ LOW_STOCK }}.</p>
+{% endblock %}

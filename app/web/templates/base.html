@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {# Swap 4xx pages too, so form errors and "not found" pages show in place. #}
+  <meta name="htmx-config" content='{"responseHandling": [{"code": "204", "swap": false}, {"code": "[234]..", "swap": true}, {"code": "...", "swap": false, "error": true}]}'>
+  <title>{% block title %}{% endblock %} · Back office</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/htmx.min.js" defer></script>
+</head>
+<body hx-boost="true">
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="/back-office/products">Back office</a>
+      <nav aria-label="Main">
+        <a href="/back-office/products" {% if section == 'products' %}aria-current="page"{% endif %}>Products</a>
+        <a href="/back-office/imports/new" {% if section == 'import' %}aria-current="page"{% endif %}>Import CSV</a>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    {% if message %}<p class="flash" role="status">{{ message }}</p>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>
