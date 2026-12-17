@@ -4,8 +4,8 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException, Request
 
-from app import db as shop_session
 from app.__main__ import app
+from app.database import db as shop_session
 
 
 def test_verified_shop_takes_precedence_over_development_header(monkeypatch):

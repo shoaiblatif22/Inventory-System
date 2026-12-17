@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from psycopg import errors
 
 from app.__main__ import app
-from app.db import _runtime_engine
+from app.database.db import _runtime_engine
 from app.tests.integration.database import connect, migrate
 
 SHOP = "SELECT set_config('app.organisation_id', %s, true)"

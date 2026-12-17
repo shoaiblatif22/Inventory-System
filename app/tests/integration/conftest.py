@@ -4,7 +4,7 @@ import pytest
 from psycopg import sql
 from sqlalchemy.engine import make_url
 
-from app.db import _runtime_engine
+from app.database.db import _runtime_engine
 from app.tests.integration.database import connect, migrate, required_url
 
 MODULES = ("catalogue", "stock")

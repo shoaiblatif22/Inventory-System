@@ -16,7 +16,6 @@ Inside `app/`:
   repository -> service -> controller, and mounts the `ui` pages.
 - `config.py`: settings (`CATALOGUE_DATABASE_URL`, `STOCK_DATABASE_URL`, `APP_ENV`,
   `API_HOST`, `API_PORT`), read with `pydantic-settings`. No other module reads the environment.
-- `db.py`: the shop-scoped transaction for each module database, used by every endpoint.
 - `health.py`: `/health` (liveness) and `/ready` (checks both databases; 503 if either is down).
 - `modules/<feature>/`: one package per feature, added when the feature is built.
   `controller.py` holds HTTP endpoints only, `service.py` holds business rules (no FastAPI
@@ -24,8 +23,9 @@ Inside `app/`:
   Calls go controller -> service -> repository. Each module has its own database. Today:
   `catalogue` (products, barcodes and CSV imports, in the `catalogue` database) and `stock`
   (stock levels in the `stock` database, and the product endpoints, which combine both).
-- `database/`: `catalogue/` and `stock/` (each database's Flyway migrations), `init.sql` (role and database
-  bootstrap) and `seed/` (demo shop). See [Databases](database.md).
+- `database/`: `db.py` (the shop-scoped transaction for each module database, used by every
+  endpoint), `catalogue/` and `stock/` (each database's Flyway migrations), `init.sql` (role
+  and database bootstrap) and `seed/` (demo shop). See [Databases](database.md).
 - `tests/`: `unit/` and `integration/` tests.
 
 Use `app.modules.<feature>.service` to call another feature. Do not re-export
