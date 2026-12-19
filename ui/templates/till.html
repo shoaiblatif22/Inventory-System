@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Till{% endblock %}
+{% block head %}<script src="/static/till.js" defer></script>{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Till</h1></div>
+<div id="till" class="till">
+  <div class="card till-basket">
+    <p id="till-status" class="scan-status" role="status" aria-live="polite">Ready. Scan an item to start a sale.</p>
+    <table>
+      <thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Total</th><th></th></tr></thead>
+      <tbody id="lines"></tbody>
+    </table>
+  </div>
+  <aside class="card till-pay">
+    <p class="muted">Total</p>
+    <p class="big" id="total">£0.00</p>
+    <dl id="vat" class="till-vat"></dl>
+    <div class="till-buttons">
+      <button class="button primary" type="button" data-pay="cash" disabled>Cash</button>
+      <button class="button primary" type="button" data-pay="card" disabled>Card</button>
+    </div>
+    <button class="link danger" type="button" id="cancel-sale" disabled>Cancel sale</button>
+  </aside>
+</div>
+<p class="hint">Scans are captured wherever the cursor is. Take card payments on the card
+terminal, then press Card.</p>
+{% endblock %}

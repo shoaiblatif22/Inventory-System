@@ -113,3 +113,15 @@ fieldset.field legend { padding: 0; }
 .create-product[hidden] { display: none; }
 .create-product label { display: grid; gap: 4px; }
 .review-actions { margin-top: 24px; }
+
+/* Till screen */
+.till { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; align-items: start; }
+.till-basket { padding: 16px; }
+.till-pay > .muted { margin-top: 0; }
+.till-pay .big { margin-bottom: 8px; }
+.till-vat { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 0 0 20px; color: var(--muted); font-size: .9rem; }
+.till-vat dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.till-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px; }
+.till-buttons .button { padding: 16px; font-size: 1.1rem; }
+.till-buttons .button:disabled, .link:disabled { opacity: .45; cursor: default; }
+@media (max-width: 760px) { .till { grid-template-columns: 1fr; } }
