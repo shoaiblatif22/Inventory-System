@@ -10,14 +10,18 @@
   "features": {
     "ghcr.io/devcontainers/features/docker-outside-of-docker:1": { "moby": false }
   },
-  "postCreateCommand": "python -m venv .venv && .venv/bin/pip install -e '.[dev]'",
-  "containerEnv": { "VIRTUAL_ENV": "${containerWorkspaceFolder}/.venv" },
-  "remoteEnv": { "PATH": "${containerWorkspaceFolder}/.venv/bin:${containerEnv:PATH}" },
+  // The virtualenv lives in the container, not in the bind-mounted repository: a venv hard-codes
+  // its own path in every script, so one made on the host or at an older workspace path breaks
+  // pip here ("pip: not found"), and a container venv would break the host's. --clear rebuilds it
+  // from scratch each time; the base image's python is named in full so the venv never runs itself.
+  "postCreateCommand": "/usr/local/bin/python -m venv --clear /home/vscode/.venv && /home/vscode/.venv/bin/python -m pip install -e '.[dev]'",
+  "containerEnv": { "VIRTUAL_ENV": "/home/vscode/.venv" },
+  "remoteEnv": { "PATH": "/home/vscode/.venv/bin:${containerEnv:PATH}" },
   "forwardPorts": [8000],
   "customizations": {
     "vscode": {
       "extensions": ["ms-python.python", "charliermarsh.ruff", "ms-python.mypy-type-checker"],
-      "settings": { "python.defaultInterpreterPath": "${containerWorkspaceFolder}/.venv/bin/python" }
+      "settings": { "python.defaultInterpreterPath": "/home/vscode/.venv/bin/python" }
     }
   }
 }

@@ -94,7 +94,9 @@ empty volume, then load the [demo data](#demo-data-for-manual-testing) again.
 
 For the dev container, run **Dev Containers: Rebuild Container** from the VS Code command
 palette after `.devcontainer/` changes, or **Dev Containers: Rebuild Without Cache** to also
-fetch the newest `python:3.14-slim-trixie` and reinstall everything into `.venv`.
+fetch the newest `python:3.14-slim-trixie` and reinstall everything into the container's
+virtualenv (`/home/vscode/.venv`). A `.venv` folder in the repository is not used by the dev
+container; one left over from an older setup can be deleted.
 
 ## Troubleshooting
 

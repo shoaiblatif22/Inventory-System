@@ -21,8 +21,8 @@ The API is at <http://localhost:8000> (OpenAPI docs at `/docs`) and the back off
 
 `.devcontainer/` builds a Python 3.14 (`python:3.14-slim-trixie`) development container with
 git, the PostgreSQL client and Docker access for Compose. Open the folder in VS Code and pick
-**Reopen in Container**; it installs the app with its dev tools into `.venv`, so `pytest`,
-`ruff check .`, `mypy` and `lint-imports` work straight away.
+**Reopen in Container**; it installs the app with its dev tools into a container-only virtualenv
+(`/home/vscode/.venv`), so `pytest`, `ruff check .`, `mypy` and `lint-imports` work straight away.
 
 After `.devcontainer/` changes, run **Dev Containers: Rebuild Container**; use **Rebuild Without
 Cache** to pull the newest base image too. To rebuild the Compose stack on the latest images, see
