@@ -118,6 +118,14 @@ hasn't taken anything out. Both are safe to retry: removing a removed line or ca
 cancelled sale returns the same sale. A completed sale can't be cancelled (`409`), and lines
 can't be removed once a sale is closed.
 
+`GET /sales/summary?date=2026-03-29` returns the takings for one business day, midnight to
+midnight UK time (Europe/London), so the days the clocks change are 23 and 25 hours long. It
+has the number of `sales`, the day's `gross_pence`, `vat_pence` and `net_pence`, the same per VAT
+rate in `vat_totals`, and the number of sales and gross per payment method in
+`payment_totals`. Only completed sales count, without their removed lines. VAT is rounded to
+the penny on each line and then added up, so it matches the receipts. Every shop is in the UK
+for now; the time zone becomes a shop setting before selling elsewhere.
+
 The back office has a till screen at `/back-office/till`. It captures scanner input anywhere
 on the page; the first scan opens a sale, and the basket, total and VAT by rate are drawn from
 what the API recorded. Each line has a Remove button, and Cash, Card and Cancel sale close the

@@ -2,6 +2,7 @@
 quantities from the stock database. This module is the only writer of stock: other features
 change it through ProductServiceInterface.adjust_stock."""
 
+from datetime import date
 from typing import override
 from uuid import UUID
 
@@ -26,14 +27,17 @@ from app.modules.stock.interfaces import (
     StockTakeStore,
 )
 from app.modules.stock.models import (
+    SHOP_TIME_ZONE,
     ArchivedProductError,
     CountedLine,
+    DailySalesSummary,
     Delivery,
     EmptySaleError,
     InsufficientStockError,
     MovementKind,
     NewSaleLine,
     PaymentMethod,
+    PaymentTotal,
     RecountItem,
     Sale,
     SaleLine,
@@ -51,6 +55,7 @@ from app.modules.stock.models import (
     UnknownSaleError,
     UnknownStockTakeError,
     UnpricedProductError,
+    vat_totals,
 )
 
 __all__ = [
@@ -291,6 +296,26 @@ class SaleService(SaleServiceInterface):
     @override
     def cancel(self, sale_id: UUID) -> Sale:
         return self._found(sale_id, self._sales.cancel(sale_id))
+
+    @override
+    def daily_summary(self, business_date: date) -> DailySalesSummary:
+        lines = self._sales.sold_lines(business_date, SHOP_TIME_ZONE)
+        by_rate = vat_totals((line.vat_rate, line.line_total_pence) for line in lines)
+        payments: dict[PaymentMethod, tuple[set[UUID], int]] = {}
+        for line in lines:
+            sales, gross = payments.get(line.payment_method, (set(), 0))
+            payments[line.payment_method] = (sales | {line.sale_id}, gross + line.line_total_pence)
+        gross = sum(rate.gross_pence for rate in by_rate)
+        vat = sum(rate.vat_pence for rate in by_rate)
+        return DailySalesSummary(
+            business_date=business_date, time_zone=SHOP_TIME_ZONE,
+            sales=len({line.sale_id for line in lines}),
+            gross_pence=gross, vat_pence=vat, net_pence=gross - vat, vat_totals=by_rate,
+            payment_totals=[
+                PaymentTotal(payment_method=method, sales=len(sales), gross_pence=total)
+                for method, (sales, total) in sorted(payments.items())
+            ],
+        )
 
     @staticmethod
     def _found(sale_id: UUID, sale: Sale | None) -> Sale:

@@ -1,7 +1,8 @@
 """Stock module types: request bodies for stock changes and stock takes, the movement
 history, and the rule violations."""
 
-from datetime import datetime
+from collections.abc import Iterable
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated, Literal
 from uuid import UUID
@@ -184,6 +185,17 @@ class VatTotal(BaseModel):
     net_pence: int
 
 
+def vat_totals(lines: Iterable[tuple[VatRate, int]]) -> list[VatTotal]:
+    """Gross, VAT and net per VAT rate for (rate, line total) pairs. VAT is worked out on each
+    line, to the penny, then added up."""
+    totals: dict[VatRate, tuple[int, int]] = {}
+    for rate, line_total in lines:
+        gross, vat = totals.get(rate, (0, 0))
+        totals[rate] = (gross + line_total, vat + vat_in(line_total, rate))
+    return [VatTotal(vat_rate=rate, gross_pence=gross, vat_pence=vat, net_pence=gross - vat)
+            for rate, (gross, vat) in sorted(totals.items())]
+
+
 class CompleteSale(BaseModel):
     payment_method: PaymentMethod
 
@@ -223,14 +235,7 @@ class Sale(BaseModel):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def vat_totals(self) -> list[VatTotal]:
-        """Gross, VAT and net per VAT rate. VAT is worked out on each line, to the penny."""
-        totals: dict[VatRate, list[int]] = {}
-        for line in self.lines:
-            gross, vat = totals.setdefault(line.vat_rate, [0, 0])
-            totals[line.vat_rate] = [gross + line.line_total_pence,
-                                     vat + vat_in(line.line_total_pence, line.vat_rate)]
-        return [VatTotal(vat_rate=rate, gross_pence=gross, vat_pence=vat, net_pence=gross - vat)
-                for rate, (gross, vat) in sorted(totals.items())]
+        return vat_totals((line.vat_rate, line.line_total_pence) for line in self.lines)
 
 
 class SaleScan(BaseModel):
@@ -250,3 +255,36 @@ class NewSaleLine(BaseModel):
     units: int
     unit_price_pence: int
     vat_rate: VatRate
+
+
+# Business days run midnight to midnight in the shop's time zone. Every shop is in the UK for
+# now; make this a shop setting before selling elsewhere.
+SHOP_TIME_ZONE = "Europe/London"
+
+
+class SoldLine(BaseModel):
+    """A line of a completed sale, as the daily summary needs it."""
+
+    sale_id: UUID
+    payment_method: PaymentMethod
+    vat_rate: VatRate
+    line_total_pence: int
+
+
+class PaymentTotal(BaseModel):
+    payment_method: PaymentMethod
+    sales: int
+    gross_pence: int
+
+
+class DailySalesSummary(BaseModel):
+    """Takings for one business day: completed sales only, without removed lines."""
+
+    business_date: date
+    time_zone: str
+    sales: int
+    gross_pence: int
+    vat_pence: int
+    net_pence: int
+    vat_totals: list[VatTotal]
+    payment_totals: list[PaymentTotal]
