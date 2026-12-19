@@ -27,6 +27,7 @@ erDiagram
         text sku FK
         text kind "receipt, adjustment, sale or count"
         integer quantity_change "never zero"
+        text note "optional, such as a write-off reason"
         timestamptz created_at
     }
 ```

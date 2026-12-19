@@ -1,5 +1,6 @@
 """In-memory stand-ins for the catalogue and stock stores, for tests without PostgreSQL."""
 
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from app.modules.catalogue.service import (
@@ -12,7 +13,7 @@ from app.modules.catalogue.service import (
     ProductStore,
     ScannedProduct,
 )
-from app.modules.stock.service import MovementKind, ProductService, StockStore
+from app.modules.stock.service import MovementKind, ProductService, StockMovement, StockStore
 
 
 class InMemoryProductStore(ProductStore):
@@ -62,19 +63,32 @@ class InMemoryProductStore(ProductStore):
 class InMemoryStockStore(StockStore):
     def __init__(self) -> None:
         self.levels: dict[str, int] = {}
-        self.movements: list[tuple[str, MovementKind, int]] = []  # (sku, kind, change)
+        self.recorded: list[tuple[str, StockMovement]] = []
 
     def quantities(self, skus: list[str]) -> dict[str, int]:
         return {sku: self.levels[sku] for sku in skus if sku in self.levels}
 
-    def adjust(self, sku: str, delta: int, kind: MovementKind) -> int | None:
+    def adjust(
+        self, sku: str, delta: int, kind: MovementKind, note: str | None = None,
+    ) -> int | None:
         quantity = self.levels.get(sku, 0) + delta
         if quantity < 0:
             return None
         self.levels[sku] = quantity
         if delta:
-            self.movements.append((sku, kind, delta))
+            self.recorded.append((sku, StockMovement(
+                kind=kind, quantity_change=delta, note=note, created_at=datetime.now(UTC),
+            )))
         return quantity
+
+    def movements(self, sku: str, *, limit: int, offset: int) -> list[StockMovement]:
+        newest_first = [movement for key, movement in reversed(self.recorded) if key == sku]
+        return newest_first[offset:offset + limit]
+
+    @property
+    def changes(self) -> list[tuple[str, str, int]]:
+        """(sku, kind, quantity change) per movement, oldest first."""
+        return [(sku, m.kind, m.quantity_change) for sku, m in self.recorded]
 
     def has_record(self, sku: str) -> bool:
         return sku in self.levels

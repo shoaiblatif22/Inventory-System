@@ -7,7 +7,7 @@ from typing import override
 from sqlalchemy import Connection, text
 
 from app.modules.stock.interfaces import StockStore
-from app.modules.stock.models import MovementKind
+from app.modules.stock.models import MovementKind, StockMovement
 
 
 class StockRepository(StockStore):
@@ -24,14 +24,24 @@ class StockRepository(StockStore):
         return {sku: quantity for sku, quantity in rows}
 
     @override
-    def adjust(self, sku: str, delta: int, kind: MovementKind) -> int | None:
+    def adjust(
+        self, sku: str, delta: int, kind: MovementKind, note: str | None = None,
+    ) -> int | None:
         quantity = self._apply(sku, delta)
         if quantity is not None and delta != 0:
             self._connection.execute(text("""
-                INSERT INTO public.stock_movements (sku, kind, quantity_change)
-                VALUES (:sku, :kind, :delta)
-            """), {"sku": sku, "kind": kind, "delta": delta})
+                INSERT INTO public.stock_movements (sku, kind, quantity_change, note)
+                VALUES (:sku, :kind, :delta, :note)
+            """), {"sku": sku, "kind": kind, "delta": delta, "note": note})
         return quantity
+
+    @override
+    def movements(self, sku: str, *, limit: int, offset: int) -> list[StockMovement]:
+        rows = self._connection.execute(text("""
+            SELECT kind, quantity_change, note, created_at FROM public.stock_movements
+            WHERE sku = :sku ORDER BY id DESC LIMIT :limit OFFSET :offset
+        """), {"sku": sku, "limit": limit, "offset": offset}).mappings()
+        return [StockMovement.model_validate(dict(row)) for row in rows]
 
     def _apply(self, sku: str, delta: int) -> int | None:
         quantity: int | None = self._connection.execute(text("""

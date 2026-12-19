@@ -43,6 +43,19 @@ is archived and returned with `200`. A product that never has is deleted with it
 barcodes and returns `204`. Restore an archived product with `PATCH /products/{sku}` and
 `{"archived": false}`.
 
+## Stock
+
+Every stock change is recorded as a movement. `POST /products/{sku}/deliveries` takes
+`quantity` (a whole number above zero) and records a `receipt`; zero, negative or non-whole
+quantities return `422`. `POST /products/{sku}/stock` takes `delta` (any whole number) and an
+optional `reason` (up to 500 characters), kept as the movement's note, for write-offs and
+corrections. Stock never goes below zero: such a change returns `422` and records nothing.
+
+`GET /products/{sku}/stock-history` lists the product's movements newest first, each with
+`kind` (`receipt`, `adjustment`, `sale` or `count`), `quantity_change`, `note` and
+`created_at`. It accepts `limit` (1–200, default 50) and `offset`, and returns `404` for a
+SKU this shop doesn't have.
+
 ## Barcodes
 
 A product can have any number of barcodes. `POST /products/{sku}/barcodes`

@@ -102,3 +102,39 @@ def test_api_stock_changes_are_recorded_as_movements(shop_api, migrated_dbs):
         rows = conn.execute("SELECT organisation_id, sku, kind, quantity_change "
                             "FROM stock_movements ORDER BY id").fetchall()
     assert rows == [(shop_api[0], "COLA", "adjustment", 12), (shop_api[0], "COLA", "adjustment", -2)]
+
+
+def test_history_and_deliveries_are_scoped_to_the_shop(shop_api):
+    shop_a = {"X-Organisation-ID": str(shop_api[0])}
+    shop_b = {"X-Organisation-ID": str(shop_api[1])}
+    with TestClient(app) as client:
+        body = {"sku": "COLA", "name": "Cola", "price_pence": 90}
+        assert client.post("/products", headers=shop_a, json=body).status_code == 201
+        assert client.post("/products/COLA/deliveries", headers=shop_a,
+                           json={"quantity": 24}).json()["quantity"] == 24
+        assert client.post("/products/COLA/stock", headers=shop_a,
+                           json={"delta": -2, "reason": "Damaged"}).json()["quantity"] == 22
+
+        history = client.get("/products/COLA/stock-history", headers=shop_a).json()
+        assert [(m["kind"], m["quantity_change"], m["note"]) for m in history] == [
+            ("adjustment", -2, "Damaged"), ("receipt", 24, None),
+        ]
+        assert history[0]["created_at"] >= history[1]["created_at"]
+        page = client.get("/products/COLA/stock-history", headers=shop_a,
+                          params={"limit": 1, "offset": 1}).json()
+        assert page == history[1:]
+
+        assert client.get("/products/COLA/stock-history", headers=shop_b).status_code == 404
+        assert client.post("/products/COLA/deliveries", headers=shop_b,
+                           json={"quantity": 1}).status_code == 404
+
+
+def test_movement_notes_are_checked(migrated_dbs):
+    with connect(migrated_dbs["stock"]) as conn, conn.transaction():
+        conn.execute("SET LOCAL ROLE inventory_app")
+        conn.execute("SELECT set_config('app.organisation_id', %s, true)", (str(uuid4()),))
+        conn.execute("INSERT INTO stock_levels (sku, quantity_on_hand) VALUES ('X', 3)")
+        for note in ("", "x" * 501):
+            with pytest.raises(errors.CheckViolation), conn.transaction():
+                conn.execute("INSERT INTO stock_movements (sku, kind, quantity_change, note) "
+                             "VALUES ('X', 'adjustment', -1, %s)", (note,))
