@@ -19,6 +19,8 @@ from app.modules.catalogue.service import (
 from app.modules.catalogue.service import UnknownProductError as ProductNotFoundError
 from app.modules.stock.interfaces import (
     ProductServiceInterface,
+    SaleServiceInterface,
+    SaleStore,
     StockStore,
     StockTakeServiceInterface,
     StockTakeStore,
@@ -28,6 +30,7 @@ from app.modules.stock.models import (
     Delivery,
     InsufficientStockError,
     MovementKind,
+    Sale,
     ScanResult,
     StockAdjustment,
     StockMovement,
@@ -38,6 +41,7 @@ from app.modules.stock.models import (
     StockTakeReview,
     StockTakeScan,
     UncountedLine,
+    UnknownSaleError,
     UnknownStockTakeError,
 )
 
@@ -49,6 +53,9 @@ __all__ = [
     "ProductNotFoundError",
     "ProductService",
     "ProductServiceInterface",
+    "SaleService",
+    "SaleServiceInterface",
+    "SaleStore",
     "ShopRequiredError",
     "StockAdjustment",
     "StockMovement",
@@ -219,3 +226,23 @@ class StockTakeService(StockTakeServiceInterface):
         if completion is None:
             raise UnknownStockTakeError(stock_take_id)
         return completion
+
+
+class SaleService(SaleServiceInterface):
+    """Implements SaleServiceInterface."""
+
+    def __init__(self, sales: SaleStore) -> None:
+        self._sales = sales
+
+    @override
+    def open(self) -> Sale:
+        if not self._sales.has_shop():
+            raise ShopRequiredError
+        return self._sales.open()
+
+    @override
+    def get(self, sale_id: UUID) -> Sale:
+        sale = self._sales.get(sale_id)
+        if sale is None:
+            raise UnknownSaleError(sale_id)
+        return sale

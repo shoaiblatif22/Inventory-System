@@ -13,6 +13,7 @@ from app.modules.catalogue.models import (
 )
 from app.modules.stock.models import (
     MovementKind,
+    Sale,
     ScanResult,
     StockMovement,
     StockTake,
@@ -161,3 +162,31 @@ class StockTakeServiceInterface(ABC):
     def complete(self, stock_take_id: UUID, *, full_count: bool = False) -> StockTakeCompletion:
         """See StockTakeStore.complete. Raises UnknownStockTakeError, or StockTakeClosedError
         if the stock take was cancelled."""
+
+
+class SaleStore(ABC):
+    """Till sales for the current shop."""
+
+    @abstractmethod
+    def has_shop(self) -> bool:
+        """Whether the transaction is scoped to a shop."""
+
+    @abstractmethod
+    def open(self) -> Sale:
+        """Create an open sale."""
+
+    @abstractmethod
+    def get(self, sale_id: UUID) -> Sale | None:
+        """The sale, or None if the shop has no such sale."""
+
+
+class SaleServiceInterface(ABC):
+    """Till sales: a basket of scanned items, completed with a payment method."""
+
+    @abstractmethod
+    def open(self) -> Sale:
+        """Start a new sale. Raises ShopRequiredError without a shop."""
+
+    @abstractmethod
+    def get(self, sale_id: UUID) -> Sale:
+        """Raises UnknownSaleError."""

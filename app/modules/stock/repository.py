@@ -7,9 +7,10 @@ from uuid import UUID
 
 from sqlalchemy import Connection, RowMapping, text
 
-from app.modules.stock.interfaces import StockStore, StockTakeStore
+from app.modules.stock.interfaces import SaleStore, StockStore, StockTakeStore
 from app.modules.stock.models import (
     MovementKind,
+    Sale,
     ScanResult,
     StockMovement,
     StockTake,
@@ -253,3 +254,32 @@ class StockTakeRepository(StockTakeStore):
             INSERT INTO public.stock_movements (sku, kind, quantity_change, stock_take_id)
             VALUES (:sku, 'count', :change, :take)
         """), params)
+
+
+_SALE = "id, status, opened_at, closed_at"
+
+
+class SaleRepository(SaleStore):
+    """Implements SaleStore on PostgreSQL."""
+
+    def __init__(self, connection: Connection) -> None:
+        self._connection = connection
+
+    @override
+    def has_shop(self) -> bool:
+        shop = self._connection.execute(text("SELECT public.current_organisation_id()"))
+        return shop.scalar_one() is not None
+
+    @override
+    def open(self) -> Sale:
+        row = self._connection.execute(text(
+            f"INSERT INTO public.sales DEFAULT VALUES RETURNING {_SALE}"
+        )).mappings().one()
+        return Sale.model_validate(dict(row))
+
+    @override
+    def get(self, sale_id: UUID) -> Sale | None:
+        row = self._connection.execute(text(
+            f"SELECT {_SALE} FROM public.sales WHERE id = :id"
+        ), {"id": sale_id}).mappings().one_or_none()
+        return None if row is None else Sale.model_validate(dict(row))
