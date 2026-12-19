@@ -49,8 +49,8 @@ def stock_take_service(
     )
 
 
-def sale_service(stock: StockConnection) -> SaleService:
-    return SaleService(SaleRepository(stock))
+def sale_service(catalogue: CatalogueConnection, stock: StockConnection) -> SaleService:
+    return SaleService(BarcodeService(BarcodeRepository(catalogue)), SaleRepository(stock))
 
 
 def create_app() -> FastAPI:

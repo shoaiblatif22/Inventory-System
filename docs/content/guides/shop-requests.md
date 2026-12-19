@@ -90,7 +90,16 @@ doesn't change. Scanning into, or cancelling, a stock take that is no longer ope
 
 Sales live in the stock database, so a sale's lines and the stock they take out can be written
 in one transaction. `POST /sales` opens a sale (`201`, status `open`); a shop can have any
-number open, one per till. `GET /sales/{id}` returns it, or `404` for another shop's sale.
+number open, one per till. `GET /sales/{id}` returns it with its lines and `total_pence`, or
+`404` for another shop's sale.
+
+`POST /sales/{id}/scans` takes `scan_id` (a UUID the till generates once per scan) and
+`barcode`. It adds a line of the barcode's `units_per_scan` units at the product's current
+price and VAT rate, which are stored on the line as charged. Resending the same `scan_id`
+returns the original line. An unknown barcode returns `404` with `Unknown barcode`; an
+archived product, a product with no price, or a sale that is no longer open returns `409`.
+Stock doesn't change while a sale is open: it falls when the sale completes (ADR 0006), so a
+product with no recorded stock can still be sold.
 
 ## Barcodes
 

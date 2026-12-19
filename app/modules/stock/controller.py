@@ -23,10 +23,14 @@ from app.modules.stock.interfaces import (
     StockTakeServiceInterface,
 )
 from app.modules.stock.models import (
+    ArchivedProductError,
     CompleteStockTake,
     Delivery,
     InsufficientStockError,
     Sale,
+    SaleClosedError,
+    SaleLine,
+    SaleScan,
     ScanResult,
     StockAdjustment,
     StockMovement,
@@ -38,6 +42,7 @@ from app.modules.stock.models import (
     StockTakeScan,
     UnknownSaleError,
     UnknownStockTakeError,
+    UnpricedProductError,
 )
 
 
@@ -307,5 +312,34 @@ def create_sale_router(get_service: Callable[..., SaleServiceInterface]) -> APIR
             return sale_service.get(sale_id)
         except UnknownSaleError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Sale not found") from exc
+
+    @router.post(
+        "/{sale_id}/scans",
+        responses={
+            404: {"description": "Unknown sale, or `Unknown barcode`"},
+            409: {"description": "The product is archived or has no price, or the sale is "
+                                 "no longer open"},
+        },
+    )
+    def scan_into_sale(sale_id: UUID, scan: SaleScan, sale_service: SaleServiceDep) -> SaleLine:
+        """Add a line for one scan: the barcode's `units_per_scan` units at the product's
+        current price and VAT rate. Stock changes only when the sale completes.
+
+        Resending the same `scan_id` (a retry) adds one line and returns the original line.
+        """
+        try:
+            return sale_service.scan(sale_id, scan)
+        except UnknownBarcodeError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown barcode") from exc
+        except UnknownSaleError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Sale not found") from exc
+        except ArchivedProductError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                "This product is archived and can't be sold") from exc
+        except UnpricedProductError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                "This product has no price, so it can't be sold") from exc
+        except SaleClosedError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Sale is no longer open") from exc
 
     return router

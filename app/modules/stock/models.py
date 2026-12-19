@@ -7,6 +7,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, StringConstraints
 
+from app.modules.catalogue.models import VatRate
+
 # Why stock changed. Each change is stored as one stock movement of this kind.
 MovementKind = Literal["receipt", "adjustment", "sale", "count"]
 Note = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
@@ -137,8 +139,54 @@ class UnknownSaleError(KeyError):
     """No sale with this ID exists in the shop."""
 
 
+class SaleClosedError(Exception):
+    """The sale is completed or cancelled, so it can't change any more."""
+
+
+class ArchivedProductError(Exception):
+    """The product is archived, so it can't be sold."""
+
+
+class UnpricedProductError(Exception):
+    """The product has no price, so it can't be sold."""
+
+
+class SaleLine(BaseModel):
+    """One scan at the till, with the price and VAT rate as charged."""
+
+    id: UUID
+    scan_id: UUID
+    sku: str
+    name: str
+    units: int
+    unit_price_pence: int
+    vat_rate: VatRate
+    line_total_pence: int
+
+
 class Sale(BaseModel):
     id: UUID
     status: SaleStatus
     opened_at: datetime
     closed_at: datetime | None = None
+    lines: list[SaleLine] = []
+    total_pence: int = 0
+
+
+class SaleScan(BaseModel):
+    """A scan sent by the till. The till generates scan_id once per scan and resends the
+    same ID when it retries."""
+
+    scan_id: UUID
+    barcode: str = Field(min_length=1, max_length=64)
+
+
+class NewSaleLine(BaseModel):
+    """What the service asks the store to add for a scan."""
+
+    scan_id: UUID
+    sku: str
+    name: str
+    units: int
+    unit_price_pence: int
+    vat_rate: VatRate
