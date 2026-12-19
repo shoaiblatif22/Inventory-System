@@ -3,6 +3,7 @@ StockStore; service.py and repository.py implement them, and app.__main__ wires 
 classes together (Dependency Inversion Principle)."""
 
 from abc import ABC, abstractmethod
+from datetime import date
 from uuid import UUID
 
 from app.modules.catalogue.models import (
@@ -12,6 +13,7 @@ from app.modules.catalogue.models import (
     ScannedProduct,
 )
 from app.modules.stock.models import (
+    DailySalesSummary,
     MovementKind,
     NewSaleLine,
     PaymentMethod,
@@ -20,6 +22,7 @@ from app.modules.stock.models import (
     SaleLine,
     SaleScan,
     ScanResult,
+    SoldLine,
     StockMovement,
     StockTake,
     StockTakeCompletion,
@@ -219,6 +222,11 @@ class SaleStore(ABC):
         Returns None if the sale doesn't exist; raises SaleCompletedError if it was
         completed."""
 
+    @abstractmethod
+    def sold_lines(self, business_date: date, time_zone: str) -> list[SoldLine]:
+        """The lines, not removed, of sales completed on that date, midnight to midnight in
+        the time zone (a day can be 23 or 25 hours when the clocks change)."""
+
 
 class SaleServiceInterface(ABC):
     """Till sales: a basket of scanned items, completed with a payment method."""
@@ -253,3 +261,8 @@ class SaleServiceInterface(ABC):
     def cancel(self, sale_id: UUID) -> Sale:
         """Cancel an open sale; stock is untouched. A retry returns the same sale. Raises
         UnknownSaleError or SaleCompletedError."""
+
+    @abstractmethod
+    def daily_summary(self, business_date: date) -> DailySalesSummary:
+        """Takings for one UK business day: gross, VAT and net per VAT rate and totals per
+        payment method, from completed sales without removed lines. VAT is rounded per line."""

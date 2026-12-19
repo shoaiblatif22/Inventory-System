@@ -260,3 +260,97 @@ def test_a_completed_sale_cannot_be_cancelled(api):
 
     assert refused.status_code == 409 and refused.json()["detail"] == "Sale was completed"
     assert client.get(f"/sales/{sale}", headers=shop_a).json()["status"] == "completed"
+
+
+def sell(client, shop, barcodes, method="cash"):
+    sale = client.post("/sales", headers=shop).json()["id"]
+    for barcode in barcodes:
+        scan(client, shop, sale, barcode=barcode)
+    assert complete(client, shop, sale, method).status_code == 200
+    return sale
+
+
+def closed_at(migrated_dbs, times):
+    """Move completed sales to the given UTC times, as if they had been sold then."""
+    with connect(migrated_dbs["stock"]) as conn:
+        for sale, at in times.items():
+            conn.execute("UPDATE sales SET closed_at = %s WHERE id = %s", (at, sale))
+
+
+def summary(client, shop, day):
+    return client.get("/sales/summary", headers=shop, params={"date": day})
+
+
+def test_daily_summary_runs_midnight_to_midnight_uk_time_when_the_clocks_go_forward(
+    api, migrated_dbs,
+):
+    client, shop_a, shop_b = api
+    gum = "5000000000002"
+    # 29 March 2026: clocks go forward at 01:00 UTC, so the UK day is 00:00Z to 23:00Z.
+    early = sell(client, shop_a, [COLA, gum, gum], "cash")  # 00:30 GMT
+    late = sell(client, shop_a, [CASE], "card")  # 23:30 BST, still the 29th
+    next_day = sell(client, shop_a, [COLA], "card")  # 00:30 BST on the 30th
+    day_before = sell(client, shop_a, [COLA], "cash")  # 23:59 GMT on the 28th
+    removed = client.post("/sales", headers=shop_a).json()["id"]
+    line = scan(client, shop_a, removed, barcode=CASE).json()["id"]
+    scan(client, shop_a, removed)
+    client.delete(f"/sales/{removed}/lines/{line}", headers=shop_a)
+    complete(client, shop_a, removed, "other")  # only the single COLA counts
+    cancelled = client.post("/sales", headers=shop_a).json()["id"]
+    scan(client, shop_a, cancelled)
+    client.post(f"/sales/{cancelled}/cancel", headers=shop_a)
+    closed_at(migrated_dbs, {
+        early: "2026-03-29T00:30Z", late: "2026-03-29T22:30Z", next_day: "2026-03-29T23:30Z",
+        day_before: "2026-03-28T23:59Z", removed: "2026-03-29T12:00Z",
+        cancelled: "2026-03-29T12:00Z",
+    })
+
+    response = summary(client, shop_a, "2026-03-29")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "business_date": "2026-03-29",
+        "time_zone": "Europe/London",
+        "sales": 3,
+        "gross_pence": 90 + 100 + 1080 + 90,
+        "vat_pence": 4 + 15 + 180 + 15,
+        "net_pence": 1360 - 214,
+        "vat_totals": [
+            # Two 50p gum lines: 2.38p of VAT each, rounded per line to 2p, so 4p, not 5p.
+            {"vat_rate": "reduced", "gross_pence": 100, "vat_pence": 4, "net_pence": 96},
+            {"vat_rate": "standard", "gross_pence": 1260, "vat_pence": 210, "net_pence": 1050},
+        ],
+        "payment_totals": [
+            {"payment_method": "card", "sales": 1, "gross_pence": 1080},
+            {"payment_method": "cash", "sales": 1, "gross_pence": 190},
+            {"payment_method": "other", "sales": 1, "gross_pence": 90},
+        ],
+    }
+    assert summary(client, shop_a, "2026-03-30").json()["gross_pence"] == 90
+    assert summary(client, shop_a, "2026-03-28").json()["gross_pence"] == 90
+    assert summary(client, shop_b, "2026-03-29").json()["sales"] == 0
+
+
+def test_daily_summary_when_the_clocks_go_back_is_25_hours(api, migrated_dbs):
+    client, shop_a, _ = api
+    # 25 October 2026: clocks go back at 01:00 UTC, so the UK day is 24 Oct 23:00Z to 26 Oct 00:00Z.
+    first = sell(client, shop_a, [COLA])  # 00:30 BST on the 25th
+    last = sell(client, shop_a, [COLA])  # 23:30 GMT on the 25th
+    before = sell(client, shop_a, [COLA])  # 23:30 BST on the 24th
+    closed_at(migrated_dbs, {
+        first: "2026-10-24T23:30Z", last: "2026-10-25T23:30Z", before: "2026-10-24T22:30Z",
+    })
+
+    assert summary(client, shop_a, "2026-10-25").json()["sales"] == 2
+    assert summary(client, shop_a, "2026-10-24").json()["sales"] == 1
+
+
+def test_an_empty_day_and_a_bad_date(api):
+    client, shop_a, _ = api
+
+    empty = summary(client, shop_a, "2026-01-01").json()
+
+    assert (empty["sales"], empty["gross_pence"], empty["vat_totals"],
+            empty["payment_totals"]) == (0, 0, [], [])
+    assert summary(client, shop_a, "29-03-2026").status_code == 422
+    assert client.get("/sales/summary", headers=shop_a).status_code == 422

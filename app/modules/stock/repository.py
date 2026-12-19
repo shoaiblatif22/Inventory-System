@@ -2,6 +2,7 @@
 transaction. Quantities change only through one atomic UPDATE or upsert, never by reading the
 value into Python and writing it back, so concurrent sales can't lose an update."""
 
+from datetime import date
 from typing import override
 from uuid import UUID
 
@@ -18,6 +19,7 @@ from app.modules.stock.models import (
     SaleCompletedError,
     SaleLine,
     ScanResult,
+    SoldLine,
     StockMovement,
     StockTake,
     StockTakeAdjustment,
@@ -404,6 +406,20 @@ class SaleRepository(SaleStore):
                 "UPDATE public.sales SET status = 'cancelled', closed_at = now() WHERE id = :id"
             ), {"id": sale_id})
         return self.get(sale_id)
+
+    @override
+    def sold_lines(self, business_date: date, time_zone: str) -> list[SoldLine]:
+        rows = self._connection.execute(text("""
+            SELECT s.id AS sale_id, s.payment_method, l.vat_rate,
+                l.units * l.unit_price_pence AS line_total_pence
+            FROM public.sales AS s
+            JOIN public.sale_lines AS l ON l.sale_id = s.id AND l.removed_at IS NULL
+            WHERE s.status = 'completed'
+              AND s.closed_at >= CAST(:day AS timestamp) AT TIME ZONE :zone
+              AND s.closed_at < (CAST(:day AS timestamp) + interval '1 day') AT TIME ZONE :zone
+            ORDER BY s.closed_at, l.created_at, l.id
+        """), {"day": business_date, "zone": time_zone}).mappings()
+        return [SoldLine.model_validate(dict(row)) for row in rows]
 
     def _take_out(self, sale_id: UUID, sku: str, units: int) -> None:
         """One sale movement for the line. Stock may go below zero: the item was in the

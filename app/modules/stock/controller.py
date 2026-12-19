@@ -1,6 +1,7 @@
 """Product and stock HTTP endpoints. Translates service errors into HTTP responses."""
 
 from collections.abc import Callable
+from datetime import date
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -26,6 +27,7 @@ from app.modules.stock.models import (
     ArchivedProductError,
     CompleteSale,
     CompleteStockTake,
+    DailySalesSummary,
     Delivery,
     EmptySaleError,
     InsufficientStockError,
@@ -316,6 +318,17 @@ def create_sale_router(get_service: Callable[..., SaleServiceInterface]) -> APIR
             return sale_service.open()
         except ShopRequiredError as exc:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Shop required") from exc
+
+    @router.get("/summary")  # before /{sale_id}, so "summary" isn't read as a sale ID
+    def daily_summary(
+        sale_service: SaleServiceDep,
+        business_date: Annotated[date, Query(alias="date", description="Business day, e.g. 2026-03-29")],
+    ) -> DailySalesSummary:
+        """Takings for one business day, midnight to midnight UK time (Europe/London), so a
+        day when the clocks change is 23 or 25 hours long. Gross, VAT and net per VAT rate,
+        and sales and gross per payment method. Only completed sales count, without removed
+        lines; VAT is rounded to the penny on each line, then added up."""
+        return sale_service.daily_summary(business_date)
 
     @router.get("/{sale_id}", responses=_NO_SALE)
     def get_sale(sale_id: UUID, sale_service: SaleServiceDep) -> Sale:
