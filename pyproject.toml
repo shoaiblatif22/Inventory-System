@@ -71,3 +71,15 @@ name = "Calls go controller -> service -> repository"
 type = "layers"
 containers = ["app.modules.catalogue", "app.modules.stock"]
 layers = ["controller", "service", "repository"]
+
+[[tool.importlinter.contracts]]
+name = "Catalogue controller depends on service interfaces, not the implementation"
+type = "forbidden"
+source_modules = ["app.modules.catalogue.controller"]
+forbidden_modules = ["app.modules.catalogue.service"]
+
+[[tool.importlinter.contracts]]
+name = "Stock controller depends on service interfaces, not the implementation"
+type = "forbidden"
+source_modules = ["app.modules.stock.controller"]
+forbidden_modules = ["app.modules.stock.service"]
