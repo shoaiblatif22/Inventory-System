@@ -10,6 +10,7 @@ from app.modules.catalogue.service import (
     ProductChanges,
     ScannedProduct,
 )
+from app.modules.stock.models import MovementKind
 
 
 class StockStore(ABC):
@@ -19,9 +20,10 @@ class StockStore(ABC):
     def quantities(self, skus: list[str]) -> dict[str, int]: ...
 
     @abstractmethod
-    def adjust(self, sku: str, delta: int) -> int | None:
-        """Apply the delta only if the quantity stays at zero or above. Returns the new
-        quantity, or None if it would go negative."""
+    def adjust(self, sku: str, delta: int, kind: MovementKind) -> int | None:
+        """Apply the delta only if the quantity stays at zero or above, and record it as one
+        movement of this kind in the same transaction. Returns the new quantity, or None if
+        it would go negative (then nothing is written)."""
 
     @abstractmethod
     def has_record(self, sku: str) -> bool:
@@ -29,7 +31,8 @@ class StockStore(ABC):
 
 
 class ProductServiceInterface(ABC):
-    """Products with their stock. Other features must request balance changes here."""
+    """Products with their stock. This is the only writer of stock: other features change
+    stock by calling adjust_stock, never by writing the stock database."""
 
     @abstractmethod
     def create(self, product: NewProduct | Product) -> Product:
@@ -57,8 +60,9 @@ class ProductServiceInterface(ABC):
         """
 
     @abstractmethod
-    def adjust_stock(self, sku: str, delta: int) -> Product:
-        """Stock can't go below zero: raises InsufficientStockError instead."""
+    def adjust_stock(self, sku: str, delta: int, kind: MovementKind = "adjustment") -> Product:
+        """Change stock and record why. Stock can't go below zero: raises
+        InsufficientStockError instead."""
 
     @abstractmethod
     def retire(self, sku: str) -> Product | None:

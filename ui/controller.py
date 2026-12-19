@@ -150,7 +150,7 @@ def create_router(
                 )
             return _redirect("/back-office/products", field_errors(error)["quantity"], add=sku)
         try:
-            product = products.adjust_stock(sku, units)
+            product = products.adjust_stock(sku, units, "receipt")
         except ProductNotFoundError:
             return page(request, "not_found.html", status.HTTP_404_NOT_FOUND, what="product")
         message = f"Added {units} to {product.name}. Stock is now {product.quantity}."

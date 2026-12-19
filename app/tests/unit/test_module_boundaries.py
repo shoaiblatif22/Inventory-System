@@ -1,5 +1,6 @@
 """Exercise the real import contract in the existing CI unit-test job."""
 
+import re
 import shutil
 import subprocess
 import sys
@@ -69,3 +70,31 @@ def test_cross_feature_internal_import_fails(checkout: Path, feature: str):
     assert f"app.modules.{importer}._demo" in output
     assert f"app.modules.{feature}.{target}" in output
     assert "BROKEN" in output
+
+
+def test_another_feature_writing_stock_directly_fails(checkout: Path):
+    """Only the stock module may write stock_levels and stock_movements (#27)."""
+    (checkout / "app/modules/catalogue/_sell.py").write_text(
+        "from app.modules.stock.repository import StockRepository\n", encoding="utf-8"
+    )
+
+    result = lint_imports(checkout)
+    output = result.stdout + result.stderr
+    assert result.returncode == 1, output
+    assert "app.modules.catalogue._sell -> app.modules.stock.repository" in output
+
+
+STOCK_TABLES = re.compile(r"\bstock_(levels|movements)\b")
+
+
+def test_only_the_stock_module_names_the_stock_tables():
+    """SQL can't be import-linted, so check that no other code mentions the stock tables."""
+    offenders = [
+        str(path.relative_to(ROOT))
+        for package in ("app", "ui")
+        for path in (ROOT / package).rglob("*.py")
+        if STOCK_TABLES.search(path.read_text(encoding="utf-8"))
+        and not path.is_relative_to(ROOT / "app/modules/stock")
+        and not path.is_relative_to(ROOT / "app/tests")
+    ]
+    assert offenders == []

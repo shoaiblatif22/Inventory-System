@@ -194,3 +194,31 @@ def test_barcode_lookup_includes_stock():
     assert (scanned.product.sku, scanned.product.quantity) == ("COLA", 12)
     with pytest.raises(UnknownBarcodeError):
         service.lookup("nope")
+
+
+def test_each_stock_change_is_recorded_as_one_movement_of_its_kind():
+    stock = InMemoryStockStore()
+    service = product_service(InMemoryProductStore(), stock)
+    service.create(Product(sku="COLA", name="Cola", quantity=12))
+
+    service.adjust_stock("COLA", 24, "receipt")
+    service.adjust_stock("COLA", -1, "sale")
+    service.adjust_stock("COLA", -2)
+
+    assert stock.movements == [
+        ("COLA", "adjustment", 12), ("COLA", "receipt", 24),
+        ("COLA", "sale", -1), ("COLA", "adjustment", -2),
+    ]
+    assert service.get("COLA").quantity == 33
+
+
+def test_refused_or_empty_stock_change_records_no_movement():
+    stock = InMemoryStockStore()
+    service = product_service(InMemoryProductStore(), stock)
+    service.create(Product(sku="COLA", name="Cola", quantity=1))
+
+    with pytest.raises(InsufficientStockError):
+        service.adjust_stock("COLA", -2, "sale")
+    service.adjust_stock("COLA", 0)
+
+    assert stock.movements == [("COLA", "adjustment", 1)]
