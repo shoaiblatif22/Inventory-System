@@ -10,7 +10,10 @@ from sqlalchemy import Connection, RowMapping, text
 from app.modules.stock.interfaces import SaleStore, StockStore, StockTakeStore
 from app.modules.stock.models import (
     MovementKind,
+    NewSaleLine,
     Sale,
+    SaleClosedError,
+    SaleLine,
     ScanResult,
     StockMovement,
     StockTake,
@@ -257,13 +260,25 @@ class StockTakeRepository(StockTakeStore):
 
 
 _SALE = "id, status, opened_at, closed_at"
+_SALE_LINE = """id, scan_id, sku, name, units, unit_price_pence, vat_rate,
+    units * unit_price_pence AS line_total_pence"""
 
 
 class SaleRepository(SaleStore):
-    """Implements SaleStore on PostgreSQL."""
+    """Implements SaleStore on PostgreSQL. Adding a line locks the sale row (FOR SHARE), and
+    closing a sale updates it, so a line can't land in a sale as it closes."""
 
     def __init__(self, connection: Connection) -> None:
         self._connection = connection
+
+    def _with_lines(self, row: RowMapping) -> Sale:
+        lines = [SaleLine.model_validate(dict(line)) for line in self._connection.execute(text(
+            f"SELECT {_SALE_LINE} FROM public.sale_lines WHERE sale_id = :id "
+            "ORDER BY created_at, id"
+        ), {"id": row["id"]}).mappings()]
+        return Sale.model_validate({
+            **row, "lines": lines, "total_pence": sum(line.line_total_pence for line in lines),
+        })
 
     @override
     def has_shop(self) -> bool:
@@ -282,4 +297,34 @@ class SaleRepository(SaleStore):
         row = self._connection.execute(text(
             f"SELECT {_SALE} FROM public.sales WHERE id = :id"
         ), {"id": sale_id}).mappings().one_or_none()
-        return None if row is None else Sale.model_validate(dict(row))
+        return None if row is None else self._with_lines(row)
+
+    @override
+    def add_line(self, sale_id: UUID, line: NewSaleLine) -> SaleLine | None:
+        status = self._connection.execute(text(
+            "SELECT status FROM public.sales WHERE id = :id FOR SHARE"
+        ), {"id": sale_id}).scalar_one_or_none()
+        if status is None:
+            return None
+        params = {"sale": sale_id, **line.model_dump(mode="json")}
+        replay = self._line_for_scan(params)
+        if replay is not None:
+            return replay
+        if status != "open":
+            raise SaleClosedError(sale_id)
+        added = self._connection.execute(text(f"""
+            INSERT INTO public.sale_lines
+                (sale_id, scan_id, sku, name, units, unit_price_pence, vat_rate)
+            VALUES (:sale, :scan_id, :sku, :name, :units, :unit_price_pence, :vat_rate)
+            ON CONFLICT (sale_id, scan_id) DO NOTHING
+            RETURNING {_SALE_LINE}
+        """), params).mappings().one_or_none()
+        if added is None:  # the same scan_id arrived concurrently and won
+            return self._line_for_scan(params)
+        return SaleLine.model_validate(dict(added))
+
+    def _line_for_scan(self, params: dict[str, object]) -> SaleLine | None:
+        row = self._connection.execute(text(
+            f"SELECT {_SALE_LINE} FROM public.sale_lines WHERE sale_id = :sale AND scan_id = :scan_id"
+        ), params).mappings().one_or_none()
+        return None if row is None else SaleLine.model_validate(dict(row))

@@ -13,7 +13,10 @@ from app.modules.catalogue.models import (
 )
 from app.modules.stock.models import (
     MovementKind,
+    NewSaleLine,
     Sale,
+    SaleLine,
+    SaleScan,
     ScanResult,
     StockMovement,
     StockTake,
@@ -177,7 +180,13 @@ class SaleStore(ABC):
 
     @abstractmethod
     def get(self, sale_id: UUID) -> Sale | None:
-        """The sale, or None if the shop has no such sale."""
+        """The sale with its lines, or None if the shop has no such sale."""
+
+    @abstractmethod
+    def add_line(self, sale_id: UUID, line: NewSaleLine) -> SaleLine | None:
+        """Add the line once per scan_id and return it; a scan_id already in the sale
+        returns its original line. Returns None if the sale doesn't exist, and raises
+        SaleClosedError if it is no longer open."""
 
 
 class SaleServiceInterface(ABC):
@@ -190,3 +199,10 @@ class SaleServiceInterface(ABC):
     @abstractmethod
     def get(self, sale_id: UUID) -> Sale:
         """Raises UnknownSaleError."""
+
+    @abstractmethod
+    def scan(self, sale_id: UUID, scan: SaleScan) -> SaleLine:
+        """Add a line for one scan of the barcode: units_per_scan units at the product's
+        current price and VAT rate. Stock doesn't change until the sale completes. Raises
+        UnknownBarcodeError, ArchivedProductError, UnpricedProductError, UnknownSaleError or
+        SaleClosedError."""

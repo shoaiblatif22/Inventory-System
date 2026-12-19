@@ -14,7 +14,7 @@ SHOP = "SELECT set_config('app.organisation_id', %s, true)"
 TABLES = {
     "catalogue": {"organisations", "products", "product_identifiers", "product_imports"},
     "stock": {"stock_levels", "stock_movements", "stock_takes", "stock_take_counts",
-              "stock_take_scans", "sales"},
+              "stock_take_scans", "sales", "sale_lines"},
 }
 
 
@@ -32,7 +32,7 @@ def rls_tables(conn):
 def test_migrations_install_each_modules_tables_in_its_own_database(migrated_dbs):
     versions = {
         "catalogue": [("1", True)],
-        "stock": [(str(version), True) for version in range(1, 7)],
+        "stock": [(str(version), True) for version in range(1, 8)],
     }
     for module, url in migrated_dbs.items():
         with connect(url) as conn:

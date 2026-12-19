@@ -26,11 +26,15 @@ from app.modules.stock.interfaces import (
     StockTakeStore,
 )
 from app.modules.stock.models import (
+    ArchivedProductError,
     CountedLine,
     Delivery,
     InsufficientStockError,
     MovementKind,
+    NewSaleLine,
     Sale,
+    SaleLine,
+    SaleScan,
     ScanResult,
     StockAdjustment,
     StockMovement,
@@ -43,6 +47,7 @@ from app.modules.stock.models import (
     UncountedLine,
     UnknownSaleError,
     UnknownStockTakeError,
+    UnpricedProductError,
 )
 
 __all__ = [
@@ -231,7 +236,8 @@ class StockTakeService(StockTakeServiceInterface):
 class SaleService(SaleServiceInterface):
     """Implements SaleServiceInterface."""
 
-    def __init__(self, sales: SaleStore) -> None:
+    def __init__(self, barcodes: BarcodeServiceInterface, sales: SaleStore) -> None:
+        self._barcodes = barcodes
         self._sales = sales
 
     @override
@@ -246,3 +252,19 @@ class SaleService(SaleServiceInterface):
         if sale is None:
             raise UnknownSaleError(sale_id)
         return sale
+
+    @override
+    def scan(self, sale_id: UUID, scan: SaleScan) -> SaleLine:
+        product = self._barcodes.lookup(scan.barcode)
+        if product.product.archived:
+            raise ArchivedProductError(product.product.sku)
+        if product.product.price_pence is None:
+            raise UnpricedProductError(product.product.sku)
+        line = self._sales.add_line(sale_id, NewSaleLine(
+            scan_id=scan.scan_id, sku=product.product.sku, name=product.product.name,
+            units=product.units_per_scan, unit_price_pence=product.product.price_pence,
+            vat_rate=product.product.vat_rate,
+        ))
+        if line is None:
+            raise UnknownSaleError(sale_id)
+        return line
