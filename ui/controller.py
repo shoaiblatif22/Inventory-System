@@ -19,8 +19,8 @@ from pydantic import ValidationError
 
 from app.modules.catalogue.service import (
     BarcodeInUseError,
-    BarcodeService,
-    ImportService,
+    BarcodeServiceInterface,
+    ImportServiceInterface,
     InvalidImportError,
     ProductChanges,
     ShopRequiredError,
@@ -29,7 +29,7 @@ from app.modules.catalogue.service import (
     UnknownProductError,
     VatRate,
 )
-from app.modules.stock.service import ProductNotFoundError, ProductService
+from app.modules.stock.service import ProductNotFoundError, ProductServiceInterface
 from ui.forms import BarcodeForm, ProductForm, StockForm, field_errors
 
 HERE = Path(__file__).parent
@@ -62,15 +62,15 @@ def _product_path(sku: str) -> str:
 
 
 def create_router(
-    get_products: Callable[..., ProductService],
-    get_barcodes: Callable[..., BarcodeService],
-    get_imports: Callable[..., ImportService],
+    get_products: Callable[..., ProductServiceInterface],
+    get_barcodes: Callable[..., BarcodeServiceInterface],
+    get_imports: Callable[..., ImportServiceInterface],
 ) -> APIRouter:
     """Page routes, given FastAPI dependencies that provide each service per request."""
     router = APIRouter(include_in_schema=False)
-    Products = Annotated[ProductService, Depends(get_products)]
-    Barcodes = Annotated[BarcodeService, Depends(get_barcodes)]
-    Imports = Annotated[ImportService, Depends(get_imports)]
+    Products = Annotated[ProductServiceInterface, Depends(get_products)]
+    Barcodes = Annotated[BarcodeServiceInterface, Depends(get_barcodes)]
+    Imports = Annotated[ImportServiceInterface, Depends(get_imports)]
 
     def page(
         request: Request, name: str, code: int = status.HTTP_200_OK, **context: Any,
@@ -79,7 +79,7 @@ def create_router(
         return templates.TemplateResponse(request, name, context, status_code=code)
 
     def product_page(
-        request: Request, sku: str, products: ProductService, barcodes: BarcodeService,
+        request: Request, sku: str, products: ProductServiceInterface, barcodes: BarcodeServiceInterface,
         code: int = status.HTTP_200_OK, **context: Any,
     ) -> HTMLResponse:
         try:

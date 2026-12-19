@@ -1,20 +1,21 @@
 """Product and stock business rules. Product details come from the catalogue module, and
 quantities from the stock database. Other features must request balance changes here."""
 
-from typing import Protocol
+from typing import override
 
 from app.modules.catalogue.service import (
-    BarcodeService,
+    BarcodeServiceInterface,
     DuplicateSKUError,
     NewProduct,
     Product,
-    ProductCatalogue,
+    ProductCatalogueInterface,
     ProductChanges,
     ScannedProduct,
     ShopRequiredError,
     UnknownBarcodeError,
 )
 from app.modules.catalogue.service import UnknownProductError as ProductNotFoundError
+from app.modules.stock.interfaces import ProductServiceInterface, StockStore
 from app.modules.stock.models import InsufficientStockError, StockAdjustment
 
 __all__ = [
@@ -22,6 +23,7 @@ __all__ = [
     "InsufficientStockError",
     "ProductNotFoundError",
     "ProductService",
+    "ProductServiceInterface",
     "ShopRequiredError",
     "StockAdjustment",
     "StockStore",
@@ -29,26 +31,14 @@ __all__ = [
 ]
 
 
-class StockStore(Protocol):
-    """Stock levels for the current shop. A product with no level holds zero units."""
-
-    def quantities(self, skus: list[str]) -> dict[str, int]: ...
-
-    def adjust(self, sku: str, delta: int) -> int | None:
-        """Apply the delta only if the quantity stays at zero or above. Returns the new
-        quantity, or None if it would go negative."""
-        ...
-
-    def has_record(self, sku: str) -> bool:
-        """Whether the product has ever been stocked."""
-        ...
-
-
-class ProductService:
-    """Products with their stock. Writes go to one database at a time: catalogue first."""
+class ProductService(ProductServiceInterface):
+    """Implements ProductServiceInterface. Writes go to one database at a time: catalogue first."""
 
     def __init__(
-        self, catalogue: ProductCatalogue, barcodes: BarcodeService, stock: StockStore,
+        self,
+        catalogue: ProductCatalogueInterface,
+        barcodes: BarcodeServiceInterface,
+        stock: StockStore,
     ) -> None:
         self._catalogue = catalogue
         self._barcodes = barcodes
@@ -59,12 +49,14 @@ class ProductService:
         return [product.model_copy(update={"quantity": quantities.get(product.sku, 0)})
                 for product in products]
 
+    @override
     def create(self, product: NewProduct | Product) -> Product:
         created = self._catalogue.create(product)
         if product.quantity:
             self._stock.adjust(product.sku, product.quantity)
         return created.model_copy(update={"quantity": product.quantity})
 
+    @override
     def list_all(
         self, *, sku: str | None = None, archived: bool | None = None,
         limit: int = 50, offset: int = 0, search: str | None = None,
@@ -73,17 +65,21 @@ class ProductService:
             sku=sku, archived=archived, limit=limit, offset=offset, search=search,
         ))
 
+    @override
     def get(self, sku: str) -> Product:
         return self._with_stock([self._catalogue.get(sku)])[0]
 
+    @override
     def update(self, sku: str, changes: ProductChanges) -> Product:
         return self._with_stock([self._catalogue.update(sku, changes)])[0]
 
+    @override
     def lookup(self, barcode: str) -> ScannedProduct:
         """Scanner lookup: the product, its stock and how many units one scan counts as."""
         scanned = self._barcodes.lookup(barcode)
         return scanned.model_copy(update={"product": self._with_stock([scanned.product])[0]})
 
+    @override
     def adjust_stock(self, sku: str, delta: int) -> Product:
         """Stock can't go below zero; the store applies the change atomically."""
         product = self._catalogue.get(sku)
@@ -92,6 +88,7 @@ class ProductService:
             raise InsufficientStockError(sku)
         return product.model_copy(update={"quantity": quantity})
 
+    @override
     def retire(self, sku: str) -> Product | None:
         """Archive a product that has ever been stocked, otherwise delete it.
 

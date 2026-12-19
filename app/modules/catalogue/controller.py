@@ -9,8 +9,8 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Response, status
 from app.modules.catalogue.service import (
     Barcode,
     BarcodeInUseError,
-    BarcodeService,
-    ImportService,
+    BarcodeServiceInterface,
+    ImportServiceInterface,
     InvalidImportError,
     ProductImport,
     ShopRequiredError,
@@ -27,9 +27,9 @@ CsvFile = Annotated[bytes, Body(media_type="text/csv", description=(
 ))]
 
 
-def create_router(get_service: Callable[..., BarcodeService]) -> APIRouter:
+def create_router(get_service: Callable[..., BarcodeServiceInterface]) -> APIRouter:
     router = APIRouter(tags=["barcodes"])
-    Service = Annotated[BarcodeService, Depends(get_service)]
+    Service = Annotated[BarcodeServiceInterface, Depends(get_service)]
 
     @router.post(
         "/products/{sku}/barcodes", status_code=status.HTTP_201_CREATED, response_model=Barcode,
@@ -68,9 +68,9 @@ def create_router(get_service: Callable[..., BarcodeService]) -> APIRouter:
     return router
 
 
-def create_import_router(get_service: Callable[..., ImportService]) -> APIRouter:
+def create_import_router(get_service: Callable[..., ImportServiceInterface]) -> APIRouter:
     router = APIRouter(tags=["product imports"])
-    Service = Annotated[ImportService, Depends(get_service)]
+    Service = Annotated[ImportServiceInterface, Depends(get_service)]
 
     @router.post(
         "/products/imports", status_code=status.HTTP_201_CREATED, response_model=ProductImport,
