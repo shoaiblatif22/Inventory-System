@@ -56,6 +56,23 @@ corrections. Stock never goes below zero: such a change returns `422` and record
 `created_at`. It accepts `limit` (1–200, default 50) and `offset`, and returns `404` for a
 SKU this shop doesn't have.
 
+## Stock takes
+
+A stock take counts stock by scanning. Nothing changes stock until it is completed.
+`POST /stock-takes` starts one and returns `201`. A shop can have one open stock take: starting
+another returns `409` with the open one's ID in `detail.open_stock_take_id`.
+
+`POST /stock-takes/{id}/scans` takes `scan_id` (a UUID the screen generates once per scan)
+and `barcode`. It adds the barcode's `units_per_scan` to that product's count and returns
+`scan_id`, `sku`, `units_added` and the running total `counted`. Resending the same `scan_id`
+counts once and returns the original result. An unknown barcode returns `404` with
+`Unknown barcode`, so the screen can offer to create the product.
+
+`GET /stock-takes/{id}` returns the stock take with each product's count.
+`POST /stock-takes/{id}/cancel` cancels it: the counts are kept for reference and stock
+doesn't change. Scanning into, or cancelling, a stock take that is no longer open returns
+`409`.
+
 ## Barcodes
 
 A product can have any number of barcodes. `POST /products/{sku}/barcodes`
