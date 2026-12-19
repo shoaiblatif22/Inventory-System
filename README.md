@@ -17,6 +17,13 @@ The API is at <http://localhost:8000> (OpenAPI docs at `/docs`) and the back off
 <http://localhost:8000/back-office/products>. See [Run locally](docs/content/getting-started/local-stack.md) and
 [Tests and checks](docs/content/getting-started/tests-and-checks.md).
 
+## Dev container
+
+`.devcontainer/` builds a Python 3.14 (`python:3.14-slim-trixie`) development container with
+git, the PostgreSQL client and Docker access for Compose. Open the folder in VS Code and pick
+**Reopen in Container**; it installs the app with its dev tools into `.venv`, so `pytest`,
+`ruff check .`, `mypy` and `lint-imports` work straight away.
+
 ## Layout
 
 - `app/`: the API, its modules (`app/modules/catalogue`, `app/modules/stock`), unit and

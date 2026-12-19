@@ -4,4 +4,4 @@
 **/__pycache__/
 docs
 compose.yaml
-app/tests
+app/tests.devcontainer
