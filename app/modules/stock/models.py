@@ -128,3 +128,17 @@ class StockTakeCompletion(BaseModel):
 
     stock_take: StockTake
     adjustments: list[StockTakeAdjustment]
+
+
+SaleStatus = Literal["open", "completed", "cancelled"]
+
+
+class UnknownSaleError(KeyError):
+    """No sale with this ID exists in the shop."""
+
+
+class Sale(BaseModel):
+    id: UUID
+    status: SaleStatus
+    opened_at: datetime
+    closed_at: datetime | None = None

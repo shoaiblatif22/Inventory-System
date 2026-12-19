@@ -86,6 +86,12 @@ their original `scan_id`, and offers to create the product for an unknown barcod
 doesn't change. Scanning into, or cancelling, a stock take that is no longer open returns
 `409`.
 
+## Till
+
+Sales live in the stock database, so a sale's lines and the stock they take out can be written
+in one transaction. `POST /sales` opens a sale (`201`, status `open`); a shop can have any
+number open, one per till. `GET /sales/{id}` returns it, or `404` for another shop's sale.
+
 ## Barcodes
 
 A product can have any number of barcodes. `POST /products/{sku}/barcodes`

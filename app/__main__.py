@@ -17,8 +17,8 @@ from app.modules.catalogue.repository import (
 )
 from app.modules.catalogue.service import BarcodeService, ImportService, ProductCatalogue
 from app.modules.stock import controller as stock_controller
-from app.modules.stock.repository import StockRepository, StockTakeRepository
-from app.modules.stock.service import ProductService, StockTakeService
+from app.modules.stock.repository import SaleRepository, StockRepository, StockTakeRepository
+from app.modules.stock.service import ProductService, SaleService, StockTakeService
 from ui import controller as web_controller
 
 
@@ -49,6 +49,10 @@ def stock_take_service(
     )
 
 
+def sale_service(stock: StockConnection) -> SaleService:
+    return SaleService(SaleRepository(stock))
+
+
 def create_app() -> FastAPI:
     api = FastAPI(title="Inventory System")
     api.include_router(health_router)
@@ -56,6 +60,7 @@ def create_app() -> FastAPI:
     api.include_router(catalogue_controller.create_router(barcode_service))
     api.include_router(stock_controller.create_router(product_service))
     api.include_router(stock_controller.create_stock_take_router(stock_take_service))
+    api.include_router(stock_controller.create_sale_router(sale_service))
     api.include_router(web_controller.create_router(product_service, barcode_service, import_service))
     api.include_router(web_controller.create_stock_take_router(stock_take_service))
     api.mount("/static", web_controller.static_files, name="static")

@@ -17,11 +17,16 @@ from app.modules.catalogue.models import (
     UnknownBarcodeError,
 )
 from app.modules.catalogue.models import UnknownProductError as ProductNotFoundError
-from app.modules.stock.interfaces import ProductServiceInterface, StockTakeServiceInterface
+from app.modules.stock.interfaces import (
+    ProductServiceInterface,
+    SaleServiceInterface,
+    StockTakeServiceInterface,
+)
 from app.modules.stock.models import (
     CompleteStockTake,
     Delivery,
     InsufficientStockError,
+    Sale,
     ScanResult,
     StockAdjustment,
     StockMovement,
@@ -31,6 +36,7 @@ from app.modules.stock.models import (
     StockTakeOpenError,
     StockTakeReview,
     StockTakeScan,
+    UnknownSaleError,
     UnknownStockTakeError,
 )
 
@@ -272,5 +278,34 @@ def create_stock_take_router(
             raise not_found(exc) from exc
         except StockTakeClosedError as exc:
             raise closed(exc) from exc
+
+    return router
+
+
+_NO_SALE: dict[int | str, dict[str, Any]] = {404: {"description": "No sale with this ID in this shop"}}
+
+
+def create_sale_router(get_service: Callable[..., SaleServiceInterface]) -> APIRouter:
+    """Till sale routes, given a FastAPI dependency that provides the service per request."""
+    router = APIRouter(prefix="/sales", tags=["till"])
+    SaleServiceDep = Annotated[SaleServiceInterface, Depends(get_service)]
+
+    @router.post(
+        "", status_code=status.HTTP_201_CREATED, response_model=Sale,
+        responses={403: {"description": "No shop is available for this request"}},
+    )
+    def open_sale(sale_service: SaleServiceDep) -> Sale:
+        """Open a new sale: the basket that scanned items are added to."""
+        try:
+            return sale_service.open()
+        except ShopRequiredError as exc:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Shop required") from exc
+
+    @router.get("/{sale_id}", responses=_NO_SALE)
+    def get_sale(sale_id: UUID, sale_service: SaleServiceDep) -> Sale:
+        try:
+            return sale_service.get(sale_id)
+        except UnknownSaleError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Sale not found") from exc
 
     return router

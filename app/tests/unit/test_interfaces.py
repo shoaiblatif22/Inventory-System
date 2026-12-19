@@ -29,12 +29,19 @@ from app.modules.catalogue.service import (
 from app.modules.stock import controller as stock_controller
 from app.modules.stock.interfaces import (
     ProductServiceInterface,
+    SaleServiceInterface,
+    SaleStore,
     StockStore,
     StockTakeServiceInterface,
     StockTakeStore,
 )
-from app.modules.stock.repository import StockRepository, StockTakeRepository
-from app.modules.stock.service import ProductNotFoundError, ProductService, StockTakeService
+from app.modules.stock.repository import SaleRepository, StockRepository, StockTakeRepository
+from app.modules.stock.service import (
+    ProductNotFoundError,
+    ProductService,
+    SaleService,
+    StockTakeService,
+)
 
 IMPLEMENTATIONS = [
     (ProductCatalogueInterface, ProductCatalogue),
@@ -47,6 +54,8 @@ IMPLEMENTATIONS = [
     (StockStore, StockRepository),
     (StockTakeServiceInterface, StockTakeService),
     (StockTakeStore, StockTakeRepository),
+    (SaleServiceInterface, SaleService),
+    (SaleStore, SaleRepository),
 ]
 
 
