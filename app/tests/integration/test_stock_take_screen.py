@@ -1,16 +1,8 @@
 """End-to-end: the stock-take scanning screen (#36) in a real browser, against the API and
-PostgreSQL. Runs when Playwright and Chromium are installed (`python -m playwright install
-chromium`); CI installs them. PLAYWRIGHT_CHROMIUM_PATH points at another Chromium binary."""
-
-import os
-import socket
-import threading
-import time
+PostgreSQL. Runs when Playwright and Chromium are installed; CI installs them (see the
+browser_context fixture)."""
 
 import pytest
-import uvicorn
-
-from app.__main__ import app
 
 sync_api = pytest.importorskip("playwright.sync_api")
 
@@ -18,40 +10,16 @@ SINGLE, CASE, UNKNOWN = "5000112637922", "15000112637929", "9999999999994"
 
 
 @pytest.fixture
-def server(shop_api, monkeypatch):
-    """The app on a free local port, with the first test shop as the development shop."""
-    monkeypatch.setenv("DEV_ORGANISATION_ID", str(shop_api[0]))
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
-    running = uvicorn.Server(config)
-    thread = threading.Thread(target=running.run, daemon=True)
-    thread.start()
-    while not running.started:
-        time.sleep(0.05)
-    yield f"http://127.0.0.1:{port}"
-    running.should_exit = True
-    thread.join(timeout=10)
-
-
-@pytest.fixture
-def page(server):
-    with sync_api.sync_playwright() as playwright:
-        browser = playwright.chromium.launch(
-            executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_PATH") or None,
-        )
-        context = browser.new_context(base_url=server)
-        api = context.request
-        assert api.post("/products", data={"sku": "COLA", "name": "Cola", "price_pence": 90}).ok
-        for barcode in ({"value": SINGLE}, {"value": CASE, "units_per_scan": 12}):
-            assert api.post("/products/COLA/barcodes", data=barcode).ok
-        page = context.new_page()
-        page.goto("/back-office/stock-takes")
-        page.get_by_role("button", name="Start or resume stock take").click()
-        page.wait_for_selector("#scan-screen")
-        yield page
-        browser.close()
+def page(browser_context):
+    api = browser_context.request
+    assert api.post("/products", data={"sku": "COLA", "name": "Cola", "price_pence": 90}).ok
+    for barcode in ({"value": SINGLE}, {"value": CASE, "units_per_scan": 12}):
+        assert api.post("/products/COLA/barcodes", data=barcode).ok
+    page = browser_context.new_page()
+    page.goto("/back-office/stock-takes")
+    page.get_by_role("button", name="Start or resume stock take").click()
+    page.wait_for_selector("#scan-screen")
+    return page
 
 
 def scan(page, barcode):

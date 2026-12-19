@@ -63,6 +63,7 @@ def create_app() -> FastAPI:
     api.include_router(stock_controller.create_sale_router(sale_service))
     api.include_router(web_controller.create_router(product_service, barcode_service, import_service))
     api.include_router(web_controller.create_stock_take_router(stock_take_service))
+    api.include_router(web_controller.create_till_router())
     api.mount("/static", web_controller.static_files, name="static")
     return api
 

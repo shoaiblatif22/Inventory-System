@@ -118,6 +118,14 @@ hasn't taken anything out. Both are safe to retry: removing a removed line or ca
 cancelled sale returns the same sale. A completed sale can't be cancelled (`409`), and lines
 can't be removed once a sale is closed.
 
+The back office has a till screen at `/back-office/till`. It captures scanner input anywhere
+on the page; the first scan opens a sale, and the basket, total and VAT by rate are drawn from
+what the API recorded. Each line has a Remove button, and Cash, Card and Cancel sale close the
+sale and clear the screen for the next customer. A reload carries on with the same sale. Card
+payments are taken on the separate card terminal for now (ADR 0006 covers integrating it).
+Offline tills are out of scope for version 1: if the API can't be reached, the screen says the
+sale can't be recorded and nothing is queued.
+
 ## Barcodes
 
 A product can have any number of barcodes. `POST /products/{sku}/barcodes`

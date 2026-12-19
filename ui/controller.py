@@ -1,4 +1,4 @@
-"""Back office pages: products, product detail with barcodes, and CSV import.
+"""Back office pages: products, product detail with barcodes, CSV import, stock take and till.
 
 Every page is plain HTML forms and links, so it works without JavaScript. HTMX (hx-boost)
 swaps pages in place and runs the live search and import progress. Posts redirect back to a
@@ -324,5 +324,16 @@ def create_stock_take_router(
             return _redirect("/back-office/stock-takes", "That stock take was already closed.")
         return _redirect("/back-office/stock-takes",
                          "Stock take cancelled. Its counts are kept; stock didn't change.")
+
+    return router
+
+
+def create_till_router() -> APIRouter:
+    """The till screen. ui/static/till.js does the work against the JSON sale API."""
+    router = APIRouter(include_in_schema=False)
+
+    @router.get("/back-office/till")
+    def till_page(request: Request) -> HTMLResponse:
+        return templates.TemplateResponse(request, "till.html", {"section": "till"})
 
     return router

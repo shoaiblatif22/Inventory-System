@@ -1,6 +1,11 @@
+import os
+import socket
+import threading
+import time
 from uuid import uuid4
 
 import pytest
+import uvicorn
 from psycopg import sql
 from sqlalchemy.engine import make_url
 
@@ -76,3 +81,36 @@ def shop_api(migrated_dbs, monkeypatch):
     finally:
         for url in rendered:
             _runtime_engine(url).dispose()
+
+
+@pytest.fixture
+def server(shop_api, monkeypatch):
+    """The app on a free local port, with the first test shop as the development shop."""
+    from app.__main__ import app
+
+    monkeypatch.setenv("DEV_ORGANISATION_ID", str(shop_api[0]))
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    running = uvicorn.Server(config)
+    thread = threading.Thread(target=running.run, daemon=True)
+    thread.start()
+    while not running.started:
+        time.sleep(0.05)
+    yield f"http://127.0.0.1:{port}"
+    running.should_exit = True
+    thread.join(timeout=10)
+
+
+@pytest.fixture
+def browser_context(server):
+    """A Playwright browser context on the running app. Skipped without Playwright
+    (`python -m playwright install chromium`); PLAYWRIGHT_CHROMIUM_PATH picks another Chromium."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_PATH") or None,
+        )
+        yield browser.new_context(base_url=server)
+        browser.close()

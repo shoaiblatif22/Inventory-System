@@ -18,6 +18,8 @@
         <a href="/back-office/products" {% if section == 'products' %}aria-current="page"{% endif %}>Products</a>
         <a href="/back-office/imports/new" {% if section == 'import' %}aria-current="page"{% endif %}>Import CSV</a>
         <a href="/back-office/stock-takes" {% if section == 'stock-take' %}aria-current="page"{% endif %}>Stock take</a>
+        {# A full page load, so the till's script runs. #}
+        <a href="/back-office/till" hx-boost="false" {% if section == 'till' %}aria-current="page"{% endif %}>Till</a>
       </nav>
     </div>
   </header>
