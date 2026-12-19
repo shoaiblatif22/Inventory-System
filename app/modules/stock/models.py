@@ -2,10 +2,11 @@
 history, and the rule violations."""
 
 from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, computed_field
 
 from app.modules.catalogue.models import VatRate
 
@@ -151,6 +152,40 @@ class UnpricedProductError(Exception):
     """The product has no price, so it can't be sold."""
 
 
+class EmptySaleError(Exception):
+    """The sale has no lines, so there is nothing to complete."""
+
+
+PaymentMethod = Literal["cash", "card", "other"]
+VAT_RATES = {
+    VatRate.STANDARD: Decimal("0.20"), VatRate.REDUCED: Decimal("0.05"),
+    VatRate.ZERO: Decimal(0), VatRate.EXEMPT: Decimal(0),
+}
+
+
+def vat_in(gross_pence: int, vat_rate: VatRate) -> int:
+    """The VAT included in a VAT-inclusive amount: gross x rate / (1 + rate), to the penny."""
+    rate = VAT_RATES[vat_rate]
+    return int((gross_pence * rate / (1 + rate)).quantize(Decimal(1), ROUND_HALF_UP))
+
+
+class VatTotal(BaseModel):
+    vat_rate: VatRate
+    gross_pence: int
+    vat_pence: int
+    net_pence: int
+
+
+class CompleteSale(BaseModel):
+    payment_method: PaymentMethod
+
+
+class RecountItem(BaseModel):
+    sku: str
+    name: str | None
+    quantity: int
+
+
 class SaleLine(BaseModel):
     """One scan at the till, with the price and VAT rate as charged."""
 
@@ -169,8 +204,25 @@ class Sale(BaseModel):
     status: SaleStatus
     opened_at: datetime
     closed_at: datetime | None = None
+    payment_method: PaymentMethod | None = None
     lines: list[SaleLine] = []
-    total_pence: int = 0
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def total_pence(self) -> int:
+        return sum(line.line_total_pence for line in self.lines)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def vat_totals(self) -> list[VatTotal]:
+        """Gross, VAT and net per VAT rate. VAT is worked out on each line, to the penny."""
+        totals: dict[VatRate, list[int]] = {}
+        for line in self.lines:
+            gross, vat = totals.setdefault(line.vat_rate, [0, 0])
+            totals[line.vat_rate] = [gross + line.line_total_pence,
+                                     vat + vat_in(line.line_total_pence, line.vat_rate)]
+        return [VatTotal(vat_rate=rate, gross_pence=gross, vat_pence=vat, net_pence=gross - vat)
+                for rate, (gross, vat) in sorted(totals.items())]
 
 
 class SaleScan(BaseModel):

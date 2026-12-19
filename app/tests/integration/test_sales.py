@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.__main__ import app
+from app.tests.integration.database import connect
 
 COLA, CASE = "5000112637922", "15000112637929"
 
@@ -117,3 +118,77 @@ def test_scan_body_is_validated(api, body):
     client, shop_a, _ = api
     sale = client.post("/sales", headers=shop_a).json()["id"]
     assert client.post(f"/sales/{sale}/scans", headers=shop_a, json=body).status_code == 422
+
+
+def complete(client, shop, sale_id, method="cash"):
+    return client.post(f"/sales/{sale_id}/complete", headers=shop,
+                       json={"payment_method": method})
+
+
+def test_completion_takes_each_line_out_of_stock_and_records_payment(api, migrated_dbs):
+    client, shop_a, _ = api
+    sale = client.post("/sales", headers=shop_a).json()["id"]
+    scan(client, shop_a, sale)  # COLA x1 at 90p, standard VAT
+    scan(client, shop_a, sale, barcode=CASE)  # COLA x12 at 90p
+    scan(client, shop_a, sale, barcode="5000000000002")  # GUM x1 at 50p, reduced VAT
+
+    completed = complete(client, shop_a, sale, "card")
+
+    assert completed.status_code == 200
+    body = completed.json()
+    assert (body["status"], body["payment_method"]) == ("completed", "card")
+    assert body["closed_at"] and body["total_pence"] == 1220
+    # VAT per line, to the penny: 90 -> 15, 1080 -> 180; 50 at 5% -> 2.38 -> 2
+    assert body["vat_totals"] == [
+        {"vat_rate": "reduced", "gross_pence": 50, "vat_pence": 2, "net_pence": 48},
+        {"vat_rate": "standard", "gross_pence": 1170, "vat_pence": 195, "net_pence": 975},
+    ]
+    assert client.get("/products/COLA", headers=shop_a).json()["quantity"] == 7 - 13
+    assert client.get("/products/GUM", headers=shop_a).json()["quantity"] == -1
+    with connect(migrated_dbs["stock"]) as conn:
+        moves = conn.execute("SELECT sku, quantity_change, sale_id::text FROM stock_movements "
+                             "WHERE kind = 'sale' ORDER BY sku, quantity_change").fetchall()
+    assert moves == [("COLA", -12, sale), ("COLA", -1, sale), ("GUM", -1, sale)]
+
+
+def test_products_sold_below_zero_go_on_the_recount_list(api):
+    client, shop_a, shop_b = api
+    sale = client.post("/sales", headers=shop_a).json()["id"]
+    scan(client, shop_a, sale, barcode="5000000000002")  # GUM: none recorded
+    scan(client, shop_a, sale)  # COLA: 7 recorded, so it stays above zero
+    complete(client, shop_a, sale)
+
+    assert client.get("/stock/recount", headers=shop_a).json() == [
+        {"sku": "GUM", "name": "Gum", "quantity": -1},
+    ]
+    assert client.get("/stock/recount", headers=shop_b).json() == []
+    # A delivery to a product below zero still works, and takes it off the list.
+    assert client.post("/products/GUM/deliveries", headers=shop_a,
+                       json={"quantity": 3}).json()["quantity"] == 2
+    assert client.get("/stock/recount", headers=shop_a).json() == []
+
+
+def test_completing_twice_returns_the_same_sale_and_writes_nothing(api, migrated_dbs):
+    client, shop_a, _ = api
+    sale = client.post("/sales", headers=shop_a).json()["id"]
+    scan(client, shop_a, sale)
+
+    first = complete(client, shop_a, sale, "cash").json()
+    second = complete(client, shop_a, sale, "card")
+
+    assert second.status_code == 200 and second.json() == first
+    assert client.get("/products/COLA", headers=shop_a).json()["quantity"] == 6
+    with connect(migrated_dbs["stock"]) as conn:
+        assert conn.execute("SELECT count(*) FROM stock_movements WHERE kind = 'sale'"
+                            ).fetchone()[0] == 1
+    assert scan(client, shop_a, sale).status_code == 409  # a completed sale takes no scans
+
+
+def test_empty_unknown_or_invalid_completion(api):
+    client, shop_a, shop_b = api
+    sale = client.post("/sales", headers=shop_a).json()["id"]
+
+    assert complete(client, shop_a, sale).status_code == 409  # no items
+    assert complete(client, shop_a, uuid4()).status_code == 404
+    assert complete(client, shop_b, sale).status_code == 404
+    assert complete(client, shop_a, sale, "cheque").status_code == 422

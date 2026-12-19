@@ -20,7 +20,7 @@ erDiagram
     STOCK_LEVELS {
         uuid organisation_id PK
         text sku PK "matches products.sku in the catalogue database"
-        integer quantity_on_hand "never below zero"
+        integer quantity_on_hand "below zero only after a sale"
     }
     SALES ||--o{ SALE_LINES : contains
     SALE_LINES {
@@ -34,6 +34,7 @@ erDiagram
     SALES {
         uuid id PK
         text status "open, completed or cancelled"
+        text payment_method "cash, card or other; set when completed"
         timestamptz opened_at
         timestamptz closed_at
     }
@@ -63,6 +64,7 @@ erDiagram
         integer quantity_change "never zero"
         text note "optional, such as a write-off reason"
         uuid stock_take_id FK "set on count movements only"
+        uuid sale_id FK "set on sale movements only"
         timestamptz created_at
     }
 ```
@@ -83,7 +85,9 @@ module applies the change with a single atomic `UPDATE ... SET quantity_on_hand 
 quantity_on_hand + :delta` (never read, then written back from Python) and records one
 `stock_movements` row, so concurrent sales can't lose an update and the cached quantity always
 matches the movements. The app role may only insert and read movements, never change or delete
-them. import-linter stops other modules importing the stock repository, and a unit test fails
+them. Deliveries and adjustments can't take stock below zero, but a completed sale can: the
+shop has already sold the item, so the record is wrong, not the sale. `GET /stock/recount`
+lists those products for counting. import-linter stops other modules importing the stock repository, and a unit test fails
 if code outside the stock module names `stock_levels` or `stock_movements`.
 
 Every table enforces row-level security. Each request opens one transaction per database and

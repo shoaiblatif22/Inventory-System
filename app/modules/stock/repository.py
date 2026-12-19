@@ -9,8 +9,10 @@ from sqlalchemy import Connection, RowMapping, text
 
 from app.modules.stock.interfaces import SaleStore, StockStore, StockTakeStore
 from app.modules.stock.models import (
+    EmptySaleError,
     MovementKind,
     NewSaleLine,
+    PaymentMethod,
     Sale,
     SaleClosedError,
     SaleLine,
@@ -62,7 +64,7 @@ class StockRepository(StockStore):
         quantity: int | None = self._connection.execute(text("""
             UPDATE public.stock_levels
             SET quantity_on_hand = quantity_on_hand + :delta, updated_at = now()
-            WHERE sku = :sku AND quantity_on_hand + :delta >= 0
+            WHERE sku = :sku AND (:delta >= 0 OR quantity_on_hand + :delta >= 0)
             RETURNING quantity_on_hand
         """), {"sku": sku, "delta": delta}).scalar_one_or_none()
         if quantity is not None or delta < 0:
@@ -76,6 +78,14 @@ class StockRepository(StockStore):
             RETURNING quantity_on_hand
         """), {"sku": sku, "delta": delta}).scalar_one()
         return added
+
+    @override
+    def below_zero(self) -> dict[str, int]:
+        rows = self._connection.execute(text("""
+            SELECT sku, quantity_on_hand FROM public.stock_levels
+            WHERE quantity_on_hand < 0 ORDER BY sku
+        """))
+        return {sku: quantity for sku, quantity in rows}
 
     @override
     def has_record(self, sku: str) -> bool:
@@ -259,7 +269,7 @@ class StockTakeRepository(StockTakeStore):
         """), params)
 
 
-_SALE = "id, status, opened_at, closed_at"
+_SALE = "id, status, opened_at, closed_at, payment_method"
 _SALE_LINE = """id, scan_id, sku, name, units, unit_price_pence, vat_rate,
     units * unit_price_pence AS line_total_pence"""
 
@@ -328,3 +338,43 @@ class SaleRepository(SaleStore):
             f"SELECT {_SALE_LINE} FROM public.sale_lines WHERE sale_id = :sale AND scan_id = :scan_id"
         ), params).mappings().one_or_none()
         return None if row is None else SaleLine.model_validate(dict(row))
+
+    @override
+    def complete(self, sale_id: UUID, payment_method: PaymentMethod) -> Sale | None:
+        status = self._connection.execute(text(
+            "SELECT status FROM public.sales WHERE id = :id FOR UPDATE"
+        ), {"id": sale_id}).scalar_one_or_none()
+        if status is None:
+            return None
+        if status == "cancelled":
+            raise SaleClosedError(sale_id)
+        if status == "open":
+            lines = self._connection.execute(text("""
+                SELECT sku, units FROM public.sale_lines WHERE sale_id = :id
+                ORDER BY sku, created_at, id
+            """), {"id": sale_id}).all()
+            if not lines:
+                raise EmptySaleError(sale_id)
+            for sku, units in lines:  # in SKU order, so two tills can't deadlock
+                self._take_out(sale_id, sku, units)
+            self._connection.execute(text("""
+                UPDATE public.sales SET status = 'completed', closed_at = now(),
+                    payment_method = :method
+                WHERE id = :id
+            """), {"id": sale_id, "method": payment_method})
+        return self.get(sale_id)
+
+    def _take_out(self, sale_id: UUID, sku: str, units: int) -> None:
+        """One sale movement for the line. Stock may go below zero: the item was in the
+        customer's hand, so the record was wrong and the product needs a recount."""
+        params = {"sku": sku, "change": -units, "sale": sale_id}
+        self._connection.execute(text("""
+            INSERT INTO public.stock_levels (sku, quantity_on_hand) VALUES (:sku, :change)
+            ON CONFLICT (organisation_id, sku) DO UPDATE SET
+                quantity_on_hand = stock_levels.quantity_on_hand + EXCLUDED.quantity_on_hand,
+                updated_at = now()
+        """), params)
+        self._connection.execute(text("""
+            INSERT INTO public.stock_movements (sku, kind, quantity_change, sale_id)
+            VALUES (:sku, 'sale', :change, :sale)
+        """), params)

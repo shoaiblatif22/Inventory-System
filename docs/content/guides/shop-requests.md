@@ -49,7 +49,9 @@ Every stock change is recorded as a movement. `POST /products/{sku}/deliveries` 
 `quantity` (a whole number above zero) and records a `receipt`; zero, negative or non-whole
 quantities return `422`. `POST /products/{sku}/stock` takes `delta` (any whole number) and an
 optional `reason` (up to 500 characters), kept as the movement's note, for write-offs and
-corrections. Stock never goes below zero: such a change returns `422` and records nothing.
+corrections. A delivery or adjustment never takes stock below zero: such a change returns `422`
+and records nothing. Only a completed sale can (see Till); `GET /stock/recount` lists the
+products whose stock is below zero, with their names, so they can be counted again.
 
 `GET /products/{sku}/stock-history` lists the product's movements newest first, each with
 `kind` (`receipt`, `adjustment`, `sale` or `count`), `quantity_change`, `note` and
@@ -100,6 +102,14 @@ returns the original line. An unknown barcode returns `404` with `Unknown barcod
 archived product, a product with no price, or a sale that is no longer open returns `409`.
 Stock doesn't change while a sale is open: it falls when the sale completes (ADR 0006), so a
 product with no recorded stock can still be sold.
+
+`POST /sales/{id}/complete` takes `payment_method` (`cash`, `card` or `other`). In one
+transaction it records one `sale` movement per line, linked to the sale, takes the units out of
+stock (even below zero), and marks the sale `completed`. The response adds `total_pence` and
+`vat_totals`: for each VAT rate on the sale, its `gross_pence`, `vat_pence` and `net_pence`. Prices include
+VAT, so each line's VAT is its total × rate ÷ (1 + rate), rounded half up to the penny, and the
+rate's VAT is the sum of its lines. Completing a completed sale again returns the same result
+and writes nothing. A cancelled sale, or one with no lines, returns `409`.
 
 ## Barcodes
 
