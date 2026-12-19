@@ -16,22 +16,39 @@ erDiagram
         integer created_count
         jsonb rejected "line and reason per rejected row"
     }
+    STOCK_LEVELS ||--o{ STOCK_MOVEMENTS : "changed by"
     STOCK_LEVELS {
         uuid organisation_id PK
         text sku PK "matches products.sku in the catalogue database"
         integer quantity_on_hand "never below zero"
+    }
+    STOCK_MOVEMENTS {
+        bigint id PK
+        text sku FK
+        text kind "receipt, adjustment, sale or count"
+        integer quantity_change "never zero"
+        timestamptz created_at
     }
 ```
 
 | Database | Module | Tables |
 | --- | --- | --- |
 | `catalogue` | `app/modules/catalogue` | `organisations`, `products`, `product_identifiers` (barcodes), `product_imports` |
-| `stock` | `app/modules/stock` | `stock_levels` |
+| `stock` | `app/modules/stock` | `stock_levels`, `stock_movements` (append-only history) |
 
 The API reads `CATALOGUE_DATABASE_URL` and `STOCK_DATABASE_URL`. There are no foreign keys or
 transactions across databases: stock rows are keyed by shop and SKU, and a product with no
 stock row holds zero units. The stock service writes the catalogue first and the stock database
 second, so a failure between the two leaves at worst a product with zero stock.
+
+The stock module is the only writer of stock. Any feature that changes stock, such as a sale,
+calls `ProductServiceInterface.adjust_stock(sku, delta, kind)`. In one transaction the stock
+module applies the change with a single atomic `UPDATE ... SET quantity_on_hand =
+quantity_on_hand + :delta` (never read, then written back from Python) and records one
+`stock_movements` row, so concurrent sales can't lose an update and the cached quantity always
+matches the movements. The app role may only insert and read movements, never change or delete
+them. import-linter stops other modules importing the stock repository, and a unit test fails
+if code outside the stock module names `stock_levels` or `stock_movements`.
 
 Every table enforces row-level security. Each request opens one transaction per database and
 sets the shop with `SELECT set_config('app.organisation_id', '<uuid>', true)`; without a shop

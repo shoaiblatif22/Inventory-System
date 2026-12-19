@@ -1,5 +1,6 @@
 """Product and stock business rules. Product details come from the catalogue module, and
-quantities from the stock database. Other features must request balance changes here."""
+quantities from the stock database. This module is the only writer of stock: other features
+change it through ProductServiceInterface.adjust_stock."""
 
 from typing import override
 
@@ -16,11 +17,12 @@ from app.modules.catalogue.service import (
 )
 from app.modules.catalogue.service import UnknownProductError as ProductNotFoundError
 from app.modules.stock.interfaces import ProductServiceInterface, StockStore
-from app.modules.stock.models import InsufficientStockError, StockAdjustment
+from app.modules.stock.models import InsufficientStockError, MovementKind, StockAdjustment
 
 __all__ = [
     "DuplicateSKUError",
     "InsufficientStockError",
+    "MovementKind",
     "ProductNotFoundError",
     "ProductService",
     "ProductServiceInterface",
@@ -53,7 +55,7 @@ class ProductService(ProductServiceInterface):
     def create(self, product: NewProduct | Product) -> Product:
         created = self._catalogue.create(product)
         if product.quantity:
-            self._stock.adjust(product.sku, product.quantity)
+            self._stock.adjust(product.sku, product.quantity, "adjustment")
         return created.model_copy(update={"quantity": product.quantity})
 
     @override
@@ -80,10 +82,10 @@ class ProductService(ProductServiceInterface):
         return scanned.model_copy(update={"product": self._with_stock([scanned.product])[0]})
 
     @override
-    def adjust_stock(self, sku: str, delta: int) -> Product:
-        """Stock can't go below zero; the store applies the change atomically."""
+    def adjust_stock(self, sku: str, delta: int, kind: MovementKind = "adjustment") -> Product:
+        """Stock can't go below zero; the store applies the change and its movement atomically."""
         product = self._catalogue.get(sku)
-        quantity = self._stock.adjust(sku, delta)
+        quantity = self._stock.adjust(sku, delta, kind)
         if quantity is None:
             raise InsufficientStockError(sku)
         return product.model_copy(update={"quantity": quantity})

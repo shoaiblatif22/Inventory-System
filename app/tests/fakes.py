@@ -12,7 +12,7 @@ from app.modules.catalogue.service import (
     ProductStore,
     ScannedProduct,
 )
-from app.modules.stock.service import ProductService, StockStore
+from app.modules.stock.service import MovementKind, ProductService, StockStore
 
 
 class InMemoryProductStore(ProductStore):
@@ -62,15 +62,18 @@ class InMemoryProductStore(ProductStore):
 class InMemoryStockStore(StockStore):
     def __init__(self) -> None:
         self.levels: dict[str, int] = {}
+        self.movements: list[tuple[str, MovementKind, int]] = []  # (sku, kind, change)
 
     def quantities(self, skus: list[str]) -> dict[str, int]:
         return {sku: self.levels[sku] for sku in skus if sku in self.levels}
 
-    def adjust(self, sku: str, delta: int) -> int | None:
+    def adjust(self, sku: str, delta: int, kind: MovementKind) -> int | None:
         quantity = self.levels.get(sku, 0) + delta
         if quantity < 0:
             return None
         self.levels[sku] = quantity
+        if delta:
+            self.movements.append((sku, kind, delta))
         return quantity
 
     def has_record(self, sku: str) -> bool:

@@ -13,7 +13,7 @@ from app.tests.integration.database import connect, migrate
 SHOP = "SELECT set_config('app.organisation_id', %s, true)"
 TABLES = {
     "catalogue": {"organisations", "products", "product_identifiers", "product_imports"},
-    "stock": {"stock_levels"},
+    "stock": {"stock_levels", "stock_movements"},
 }
 
 
@@ -29,11 +29,13 @@ def rls_tables(conn):
 
 
 def test_migrations_install_each_modules_tables_in_its_own_database(migrated_dbs):
+    versions = {"catalogue": [("1", True)], "stock": [("1", True), ("2", True)]}
     for module, url in migrated_dbs.items():
         with connect(url) as conn:
             assert conn.execute(
-                "SELECT version, success FROM flyway_schema_history WHERE version IS NOT NULL"
-            ).fetchall() == [("1", True)]
+                "SELECT version, success FROM flyway_schema_history WHERE version IS NOT NULL "
+                "ORDER BY installed_rank"
+            ).fetchall() == versions[module]
             assert rls_tables(conn) == TABLES[module]
             assert not one(conn, "SELECT has_table_privilege('inventory_app', "
                                  "'flyway_schema_history', 'UPDATE')")

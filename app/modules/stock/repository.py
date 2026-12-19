@@ -1,14 +1,17 @@
-"""Stock levels in the stock database, within the caller's shop-scoped (RLS) transaction."""
+"""Stock levels and movements in the stock database, within the caller's shop-scoped (RLS)
+transaction. Quantities change only through one atomic UPDATE or upsert, never by reading the
+value into Python and writing it back, so concurrent sales can't lose an update."""
 
 from typing import override
 
 from sqlalchemy import Connection, text
 
 from app.modules.stock.interfaces import StockStore
+from app.modules.stock.models import MovementKind
 
 
 class StockRepository(StockStore):
-    """Implements StockStore on PostgreSQL."""
+    """Implements StockStore on PostgreSQL: stock_levels plus the append-only stock_movements."""
 
     def __init__(self, connection: Connection) -> None:
         self._connection = connection
@@ -21,7 +24,16 @@ class StockRepository(StockStore):
         return {sku: quantity for sku, quantity in rows}
 
     @override
-    def adjust(self, sku: str, delta: int) -> int | None:
+    def adjust(self, sku: str, delta: int, kind: MovementKind) -> int | None:
+        quantity = self._apply(sku, delta)
+        if quantity is not None and delta != 0:
+            self._connection.execute(text("""
+                INSERT INTO public.stock_movements (sku, kind, quantity_change)
+                VALUES (:sku, :kind, :delta)
+            """), {"sku": sku, "kind": kind, "delta": delta})
+        return quantity
+
+    def _apply(self, sku: str, delta: int) -> int | None:
         quantity: int | None = self._connection.execute(text("""
             UPDATE public.stock_levels
             SET quantity_on_hand = quantity_on_hand + :delta, updated_at = now()
