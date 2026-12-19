@@ -19,6 +19,7 @@ from app.modules.catalogue.models import (
 from app.modules.catalogue.models import UnknownProductError as ProductNotFoundError
 from app.modules.stock.interfaces import ProductServiceInterface, StockTakeServiceInterface
 from app.modules.stock.models import (
+    CompleteStockTake,
     Delivery,
     InsufficientStockError,
     ScanResult,
@@ -26,7 +27,9 @@ from app.modules.stock.models import (
     StockMovement,
     StockTake,
     StockTakeClosedError,
+    StockTakeCompletion,
     StockTakeOpenError,
+    StockTakeReview,
     StockTakeScan,
     UnknownStockTakeError,
 )
@@ -208,6 +211,39 @@ def create_stock_take_router(
         """Cancel an open stock take. Its counts are kept for reference; stock doesn't change."""
         try:
             return stock_take_service.cancel(stock_take_id)
+        except UnknownStockTakeError as exc:
+            raise not_found(exc) from exc
+        except StockTakeClosedError as exc:
+            raise closed(exc) from exc
+
+    @router.get("/{stock_take_id}/review", responses=_NO_STOCK_TAKE)
+    def review_stock_take(
+        stock_take_id: UUID, stock_take_service: StockTakeServiceDep,
+    ) -> StockTakeReview:
+        """Counted against recorded stock for each counted product, and the active products
+        not counted yet, to recheck big differences before completing."""
+        try:
+            return stock_take_service.review(stock_take_id)
+        except UnknownStockTakeError as exc:
+            raise not_found(exc) from exc
+
+    @router.post(
+        "/{stock_take_id}/complete",
+        responses={**_NO_STOCK_TAKE,
+                   409: {"description": "The stock take was cancelled"}},
+    )
+    def complete_stock_take(
+        stock_take_id: UUID, stock_take_service: StockTakeServiceDep,
+        options: CompleteStockTake | None = None,
+    ) -> StockTakeCompletion:
+        """Complete the stock take. Each counted product is set to its count plus any sales,
+        deliveries or adjustments made since it was last scanned, so the till can stay open.
+        Unscanned products are left alone, or set to zero with `{"full_count": true}`.
+        One `count` movement is written per product that changes. Completing again returns
+        the same result and writes nothing."""
+        full_count = options.full_count if options else False
+        try:
+            return stock_take_service.complete(stock_take_id, full_count=full_count)
         except UnknownStockTakeError as exc:
             raise not_found(exc) from exc
         except StockTakeClosedError as exc:

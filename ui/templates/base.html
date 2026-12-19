@@ -8,6 +8,7 @@
   <title>{% block title %}{% endblock %} · Back office</title>
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/htmx.min.js" defer></script>
+  {% block head %}{% endblock %}
 </head>
 <body hx-boost="true">
   <header class="topbar">
@@ -16,6 +17,7 @@
       <nav aria-label="Main">
         <a href="/back-office/products" {% if section == 'products' %}aria-current="page"{% endif %}>Products</a>
         <a href="/back-office/imports/new" {% if section == 'import' %}aria-current="page"{% endif %}>Import CSV</a>
+        <a href="/back-office/stock-takes" {% if section == 'stock-take' %}aria-current="page"{% endif %}>Stock take</a>
       </nav>
     </div>
   </header>

@@ -33,6 +33,7 @@ jobs:
         curl -fsSL "https://download.red-gate.com/maven/release/com/redgate/flyway/flyway-commandline/$FLYWAY_VERSION/flyway-commandline-$FLYWAY_VERSION-linux-x64.tar.gz" | tar xz -C "$RUNNER_TEMP"
         export FLYWAY_COMMAND="$RUNNER_TEMP/flyway-$FLYWAY_VERSION/flyway"
         PGPASSWORD=local-postgres psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f app/database/init.sql
+        python -m playwright install --with-deps chromium  # for the scanning screen tests
         pytest app/tests/integration -q
       # docker: pushes :<sha> on every run, plus :latest on main
       docker-context: .

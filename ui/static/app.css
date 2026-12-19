@@ -102,3 +102,14 @@ fieldset.field legend { padding: 0; }
 .stats dt { color: var(--muted); font-size: .9rem; }
 .stats dd { margin: 0; }
 .stats dd:not(.hint) { font-size: 1.8rem; font-weight: 600; }
+
+/* Stock-take scanning screen */
+.scan-screen { margin-bottom: 16px; }
+.scan-status { font-size: 1.4rem; font-weight: 600; margin: 0 0 8px; padding: 16px; border-radius: 4px; background: var(--subtle); }
+.scan-status.ok { background: var(--accent-soft); color: var(--accent); }
+.scan-status.unknown { background: #fde2e1; color: var(--danger); }
+.scan-status.offline { background: #fff4d6; color: var(--warn); }
+.create-product { display: grid; gap: 8px; max-width: 420px; margin-top: 16px; }
+.create-product[hidden] { display: none; }
+.create-product label { display: grid; gap: 4px; }
+.review-actions { margin-top: 24px; }

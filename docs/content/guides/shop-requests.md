@@ -69,6 +69,19 @@ counts once and returns the original result. An unknown barcode returns `404` wi
 `Unknown barcode`, so the screen can offer to create the product.
 
 `GET /stock-takes/{id}` returns the stock take with each product's count.
+`GET /stock-takes/{id}/review` compares each counted product's count with its recorded stock
+(`counted`, `recorded`, `difference`) and lists active products not counted yet.
+
+`POST /stock-takes/{id}/complete` sets each counted product to its count plus any sales,
+deliveries or adjustments made since it was last scanned, so the till can stay open during the
+count: an item counted as 10, then sold once, ends at 9. Products not scanned keep their stock,
+or go to zero with `{"full_count": true}`. One `count` movement, linked to the stock take by
+`stock_take_id`, is written per product that changes, and the response lists them. Completing
+again returns the same result and writes nothing; a cancelled stock take returns `409`.
+
+The back office has a scanning screen at `/back-office/stock-takes`. It captures scanner input
+anywhere on the page, queues scans in the browser while offline and sends them in order with
+their original `scan_id`, and offers to create the product for an unknown barcode.
 `POST /stock-takes/{id}/cancel` cancels it: the counts are kept for reference and stock
 doesn't change. Scanning into, or cancelling, a stock take that is no longer open returns
 `409`.

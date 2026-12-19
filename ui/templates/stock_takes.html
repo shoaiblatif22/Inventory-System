@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Stock take{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Stock take</h1></div>
+<div class="card stack">
+  <p class="lead">Count stock by scanning every item. Nothing changes stock until you review the
+  counts and complete the stock take, and the till can stay open while you count.</p>
+  {# A full page load, so the scanning screen's script runs. #}
+  <form method="post" action="/back-office/stock-takes" hx-boost="false">
+    <button class="button primary" type="submit">Start or resume stock take</button>
+  </form>
+</div>
+{% endblock %}

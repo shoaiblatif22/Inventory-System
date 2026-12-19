@@ -24,6 +24,7 @@ from app.modules.stock.interfaces import (
     StockTakeStore,
 )
 from app.modules.stock.models import (
+    CountedLine,
     Delivery,
     InsufficientStockError,
     MovementKind,
@@ -32,8 +33,11 @@ from app.modules.stock.models import (
     StockMovement,
     StockTake,
     StockTakeClosedError,
+    StockTakeCompletion,
     StockTakeOpenError,
+    StockTakeReview,
     StockTakeScan,
+    UncountedLine,
     UnknownStockTakeError,
 )
 
@@ -136,9 +140,17 @@ class StockTakeService(StockTakeServiceInterface):
     """Implements StockTakeServiceInterface. Barcodes are resolved in the catalogue first,
     then the count is written to the stock database."""
 
-    def __init__(self, barcodes: BarcodeServiceInterface, stock_takes: StockTakeStore) -> None:
+    def __init__(
+        self,
+        barcodes: BarcodeServiceInterface,
+        catalogue: ProductCatalogueInterface,
+        stock_takes: StockTakeStore,
+        stock: StockStore,
+    ) -> None:
         self._barcodes = barcodes
+        self._catalogue = catalogue
         self._stock_takes = stock_takes
+        self._stock = stock
 
     @override
     def start(self) -> StockTake:
@@ -173,3 +185,37 @@ class StockTakeService(StockTakeServiceInterface):
         if result is None:
             raise UnknownStockTakeError(stock_take_id)
         return result
+
+    @override
+    def review(self, stock_take_id: UUID) -> StockTakeReview:
+        stock_take = self.get(stock_take_id)
+        names = {product.sku: product.name for product in self._active_products()}
+        counted = {count.sku: count.counted for count in stock_take.counts}
+        recorded = self._stock.quantities(sorted(names.keys() | counted.keys()))
+        return StockTakeReview(
+            stock_take=stock_take,
+            counted=[
+                CountedLine(
+                    sku=sku, name=names.get(sku), counted=quantity,
+                    recorded=recorded.get(sku, 0), difference=quantity - recorded.get(sku, 0),
+                )
+                for sku, quantity in sorted(counted.items())
+            ],
+            not_counted=[
+                UncountedLine(sku=sku, name=name, recorded=recorded.get(sku, 0))
+                for sku, name in sorted(names.items()) if sku not in counted
+            ],
+        )
+
+    def _active_products(self) -> list[Product]:
+        products: list[Product] = []
+        while page := self._catalogue.list_all(archived=False, limit=200, offset=len(products)):
+            products.extend(page)
+        return products
+
+    @override
+    def complete(self, stock_take_id: UUID, *, full_count: bool = False) -> StockTakeCompletion:
+        completion = self._stock_takes.complete(stock_take_id, full_count=full_count)
+        if completion is None:
+            raise UnknownStockTakeError(stock_take_id)
+        return completion

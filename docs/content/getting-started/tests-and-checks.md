@@ -20,6 +20,10 @@ line (default `flyway`; the example above runs it in Docker). The tests need the
 `app/database/init.sql`, which Compose installs on a new volume. Without `SCHEMA_TEST_DATABASE_URL` the database tests are skipped.
 CI runs the same tests against a PostgreSQL 18 container.
 
+The scanning screen tests (`app/tests/integration/test_stock_take_screen.py`) drive Chromium
+with Playwright. Install it once with `python -m playwright install chromium`; without it
+those tests are skipped. Set `PLAYWRIGHT_CHROMIUM_PATH` to use a Chromium you already have.
+
 ## Checks
 
 If preferred, install the development dependencies locally with Python 3.13

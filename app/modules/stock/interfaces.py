@@ -16,6 +16,8 @@ from app.modules.stock.models import (
     ScanResult,
     StockMovement,
     StockTake,
+    StockTakeCompletion,
+    StockTakeReview,
     StockTakeScan,
 )
 
@@ -118,6 +120,16 @@ class StockTakeStore(ABC):
         A scan_id already recorded returns its original result. Returns None if the stock
         take doesn't exist, and raises StockTakeClosedError if it is no longer open."""
 
+    @abstractmethod
+    def complete(self, stock_take_id: UUID, *, full_count: bool) -> StockTakeCompletion | None:
+        """Complete an open stock take in one transaction. Each counted product is set to
+        its count plus the non-count movements since it was last scanned, so sales made
+        during the count aren't lost. With full_count, stocked products that weren't
+        scanned are set to zero. One count movement, linked to the stock take, is written
+        per product that changes. Completing a completed stock take returns the same result
+        and writes nothing. Returns None if the stock take doesn't exist; raises
+        StockTakeClosedError if it was cancelled."""
+
 
 class StockTakeServiceInterface(ABC):
     """Stock takes: counting stock by scanning. Nothing changes stock until completion."""
@@ -139,3 +151,13 @@ class StockTakeServiceInterface(ABC):
     def scan(self, stock_take_id: UUID, scan: StockTakeScan) -> ScanResult:
         """Add one scan of the barcode (its units_per_scan) to the product's count. Raises
         UnknownBarcodeError, UnknownStockTakeError or StockTakeClosedError."""
+
+    @abstractmethod
+    def review(self, stock_take_id: UUID) -> StockTakeReview:
+        """Counted against recorded stock for each counted product, and the active products
+        not counted yet. Raises UnknownStockTakeError."""
+
+    @abstractmethod
+    def complete(self, stock_take_id: UUID, *, full_count: bool = False) -> StockTakeCompletion:
+        """See StockTakeStore.complete. Raises UnknownStockTakeError, or StockTakeClosedError
+        if the stock take was cancelled."""
