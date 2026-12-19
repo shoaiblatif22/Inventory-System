@@ -205,7 +205,7 @@ def test_each_stock_change_is_recorded_as_one_movement_of_its_kind():
     service.adjust_stock("COLA", -1, "sale")
     service.adjust_stock("COLA", -2)
 
-    assert stock.movements == [
+    assert stock.changes == [
         ("COLA", "adjustment", 12), ("COLA", "receipt", 24),
         ("COLA", "sale", -1), ("COLA", "adjustment", -2),
     ]
@@ -221,4 +221,22 @@ def test_refused_or_empty_stock_change_records_no_movement():
         service.adjust_stock("COLA", -2, "sale")
     service.adjust_stock("COLA", 0)
 
-    assert stock.movements == [("COLA", "adjustment", 1)]
+    assert stock.changes == [("COLA", "adjustment", 1)]
+
+
+def test_history_is_newest_first_and_paginated():
+    service = product_service(InMemoryProductStore(), InMemoryStockStore())
+    service.create(Product(sku="COLA", name="Cola", quantity=5))
+    service.adjust_stock("COLA", 24, "receipt")
+    service.adjust_stock("COLA", -2, note="Dropped crate")
+
+    history = service.history("COLA")
+    assert [(m.kind, m.quantity_change, m.note) for m in history] == [
+        ("adjustment", -2, "Dropped crate"), ("receipt", 24, None), ("adjustment", 5, None),
+    ]
+    assert service.history("COLA", limit=1, offset=1) == history[1:2]
+
+
+def test_history_of_unknown_product_is_not_found(service):
+    with pytest.raises(ProductNotFoundError):
+        service.history("NOPE")

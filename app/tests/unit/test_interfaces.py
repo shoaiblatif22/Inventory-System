@@ -73,7 +73,7 @@ class OneProductService(ProductServiceInterface):
     def list_all(self, **filters):
         return [self.product]
 
-    create = update = lookup = adjust_stock = retire = None  # not used here
+    create = update = lookup = adjust_stock = history = retire = None  # not used here
 
 
 def test_controller_depends_only_on_the_service_interface():

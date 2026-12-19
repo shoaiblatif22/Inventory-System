@@ -239,3 +239,67 @@ def test_archived_products_are_hidden_from_lists_by_default(client):
 
     assert [p["sku"] for p in client.get("/products").json()] == ["NEW"]
     assert [p["sku"] for p in client.get("/products", params={"archived": True}).json()] == ["OLD"]
+
+
+def test_delivery_adds_stock_as_a_receipt(client):
+    assert client.post("/products", json=product_payload(quantity=5)).status_code == 201
+
+    response = client.post("/products/ABC-1/deliveries", json={"quantity": 24})
+
+    assert response.status_code == 200
+    assert response.json() == product_body(quantity=29)
+    latest = client.get("/products/ABC-1/stock-history").json()[0]
+    assert (latest["kind"], latest["quantity_change"], latest["note"]) == ("receipt", 24, None)
+
+
+@pytest.mark.parametrize("payload", [{"quantity": 0}, {"quantity": -3}, {"quantity": 1.5},
+                                     {"quantity": "2"}, {}])
+def test_delivery_rejects_zero_negative_or_non_integer_quantity(client, payload):
+    assert client.post("/products", json=product_payload(quantity=5)).status_code == 201
+
+    assert client.post("/products/ABC-1/deliveries", json=payload).status_code == 422
+    assert client.get("/products/ABC-1").json() == product_body(quantity=5)
+    assert len(client.get("/products/ABC-1/stock-history").json()) == 1
+
+
+def test_delivery_for_unknown_product_returns_404(client):
+    assert client.post("/products/XYZ/deliveries", json={"quantity": 1}).status_code == 404
+
+
+def test_write_off_keeps_its_reason_as_the_note(client):
+    assert client.post("/products", json=product_payload(quantity=5)).status_code == 201
+
+    response = client.post("/products/ABC-1/stock",
+                           json={"delta": -2, "reason": "  Damaged in delivery "})
+
+    assert response.json() == product_body(quantity=3)
+    latest = client.get("/products/ABC-1/stock-history").json()[0]
+    assert (latest["kind"], latest["quantity_change"], latest["note"]) == (
+        "adjustment", -2, "Damaged in delivery",
+    )
+
+
+@pytest.mark.parametrize("reason", ["", "   ", "x" * 501])
+def test_adjustment_rejects_blank_or_long_reason(client, reason):
+    assert client.post("/products", json=product_payload(quantity=5)).status_code == 201
+
+    response = client.post("/products/ABC-1/stock", json={"delta": -1, "reason": reason})
+
+    assert response.status_code == 422
+
+
+def test_stock_history_is_newest_first_and_paginated(client):
+    assert client.post("/products", json=product_payload(quantity=1)).status_code == 201
+    for quantity in (2, 3, 4):
+        client.post("/products/ABC-1/deliveries", json={"quantity": quantity})
+
+    changes = [m["quantity_change"] for m in client.get("/products/ABC-1/stock-history").json()]
+    page = client.get("/products/ABC-1/stock-history", params={"limit": 2, "offset": 1}).json()
+
+    assert changes == [4, 3, 2, 1]
+    assert [m["quantity_change"] for m in page] == [3, 2]
+    assert client.get("/products/ABC-1/stock-history", params={"limit": 0}).status_code == 422
+
+
+def test_stock_history_for_unknown_product_returns_404(client):
+    assert client.get("/products/XYZ/stock-history").status_code == 404

@@ -8,12 +8,14 @@ from fastapi.responses import Response
 
 from app.modules.catalogue.service import NewProduct, Product, ProductChanges, ScannedProduct
 from app.modules.stock.service import (
+    Delivery,
     DuplicateSKUError,
     InsufficientStockError,
     ProductNotFoundError,
     ProductServiceInterface,
     ShopRequiredError,
     StockAdjustment,
+    StockMovement,
     UnknownBarcodeError,
 )
 
@@ -93,13 +95,46 @@ def create_router(get_service: Callable[..., ProductServiceInterface]) -> APIRou
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found") from exc
         return archived or Response(status_code=status.HTTP_204_NO_CONTENT)
 
-    @router.post("/products/{sku}/stock", response_model=Product)
+    @router.post(
+        "/products/{sku}/stock", response_model=Product, tags=["stock"],
+        responses={404: {"description": "Product not found"},
+                   422: {"description": "Stock cannot go below zero"}},
+    )
     def adjust_stock(sku: str, adjustment: StockAdjustment, service: Service) -> Product:
+        """Adjust stock, for example to write off damaged items. The optional reason is kept
+        as the movement's note."""
         try:
-            return service.adjust_stock(sku, adjustment.delta)
+            return service.adjust_stock(sku, adjustment.delta, "adjustment", adjustment.reason)
         except ProductNotFoundError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found") from exc
         except InsufficientStockError as exc:
             raise HTTPException(422, "Stock cannot be negative") from exc
+
+    @router.post(
+        "/products/{sku}/deliveries", response_model=Product, tags=["stock"],
+        responses={404: {"description": "Product not found"},
+                   422: {"description": "The quantity must be a whole number above zero"}},
+    )
+    def record_delivery(sku: str, delivery: Delivery, service: Service) -> Product:
+        """Record units received from a supplier as a receipt movement."""
+        try:
+            return service.adjust_stock(sku, delivery.quantity, "receipt")
+        except ProductNotFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found") from exc
+
+    @router.get(
+        "/products/{sku}/stock-history", tags=["stock"],
+        responses={404: {"description": "No product in this shop has this SKU"}},
+    )
+    def stock_history(
+        sku: str, service: Service,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        offset: Annotated[int, Query(ge=0)] = 0,
+    ) -> list[StockMovement]:
+        """Every change to the product's stock, newest first."""
+        try:
+            return service.history(sku, limit=limit, offset=offset)
+        except ProductNotFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found") from exc
 
     return router

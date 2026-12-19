@@ -17,9 +17,16 @@ from app.modules.catalogue.service import (
 )
 from app.modules.catalogue.service import UnknownProductError as ProductNotFoundError
 from app.modules.stock.interfaces import ProductServiceInterface, StockStore
-from app.modules.stock.models import InsufficientStockError, MovementKind, StockAdjustment
+from app.modules.stock.models import (
+    Delivery,
+    InsufficientStockError,
+    MovementKind,
+    StockAdjustment,
+    StockMovement,
+)
 
 __all__ = [
+    "Delivery",
     "DuplicateSKUError",
     "InsufficientStockError",
     "MovementKind",
@@ -28,6 +35,7 @@ __all__ = [
     "ProductServiceInterface",
     "ShopRequiredError",
     "StockAdjustment",
+    "StockMovement",
     "StockStore",
     "UnknownBarcodeError",
 ]
@@ -82,13 +90,20 @@ class ProductService(ProductServiceInterface):
         return scanned.model_copy(update={"product": self._with_stock([scanned.product])[0]})
 
     @override
-    def adjust_stock(self, sku: str, delta: int, kind: MovementKind = "adjustment") -> Product:
+    def adjust_stock(
+        self, sku: str, delta: int, kind: MovementKind = "adjustment", note: str | None = None,
+    ) -> Product:
         """Stock can't go below zero; the store applies the change and its movement atomically."""
         product = self._catalogue.get(sku)
-        quantity = self._stock.adjust(sku, delta, kind)
+        quantity = self._stock.adjust(sku, delta, kind, note)
         if quantity is None:
             raise InsufficientStockError(sku)
         return product.model_copy(update={"quantity": quantity})
+
+    @override
+    def history(self, sku: str, *, limit: int = 50, offset: int = 0) -> list[StockMovement]:
+        self._catalogue.get(sku)  # 404 for a product this shop doesn't have
+        return self._stock.movements(sku, limit=limit, offset=offset)
 
     @override
     def retire(self, sku: str) -> Product | None:
