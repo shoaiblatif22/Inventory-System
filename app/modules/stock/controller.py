@@ -24,9 +24,12 @@ from app.modules.stock.interfaces import (
 )
 from app.modules.stock.models import (
     ArchivedProductError,
+    CompleteSale,
     CompleteStockTake,
     Delivery,
+    EmptySaleError,
     InsufficientStockError,
+    RecountItem,
     Sale,
     SaleClosedError,
     SaleLine,
@@ -120,6 +123,12 @@ def create_router(get_service: Callable[..., ProductServiceInterface]) -> APIRou
         except ProductNotFoundError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found") from exc
         return archived or Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @router.get("/stock/recount", tags=["stock"])
+    def recount_list(product_service: ProductServiceDep) -> list[RecountItem]:
+        """Products whose recorded stock is below zero: sold while the record said there were
+        none, so they need counting again."""
+        return product_service.recount_list()
 
     @router.post(
         "/products/{sku}/stock", response_model=Product, tags=["stock"],
@@ -341,5 +350,24 @@ def create_sale_router(get_service: Callable[..., SaleServiceInterface]) -> APIR
                                 "This product has no price, so it can't be sold") from exc
         except SaleClosedError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, "Sale is no longer open") from exc
+
+    @router.post(
+        "/{sale_id}/complete",
+        responses={**_NO_SALE,
+                   409: {"description": "The sale was cancelled, or has no lines"}},
+    )
+    def complete_sale(sale_id: UUID, body: CompleteSale, sale_service: SaleServiceDep) -> Sale:
+        """Complete the sale, paid by cash, card or other. Each line takes its units out of
+        stock in the same transaction (stock may go below zero; see `GET /stock/recount`).
+        The response includes totals by VAT rate. Completing again returns the same sale and
+        writes nothing."""
+        try:
+            return sale_service.complete(sale_id, body.payment_method)
+        except UnknownSaleError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Sale not found") from exc
+        except SaleClosedError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Sale was cancelled") from exc
+        except EmptySaleError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Sale has no items") from exc
 
     return router

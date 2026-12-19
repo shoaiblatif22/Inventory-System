@@ -90,6 +90,9 @@ class InMemoryStockStore(StockStore):
         """(sku, kind, quantity change) per movement, oldest first."""
         return [(sku, m.kind, m.quantity_change) for sku, m in self.recorded]
 
+    def below_zero(self) -> dict[str, int]:
+        return {sku: quantity for sku, quantity in sorted(self.levels.items()) if quantity < 0}
+
     def has_record(self, sku: str) -> bool:
         return sku in self.levels
 

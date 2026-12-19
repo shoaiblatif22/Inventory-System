@@ -29,9 +29,12 @@ from app.modules.stock.models import (
     ArchivedProductError,
     CountedLine,
     Delivery,
+    EmptySaleError,
     InsufficientStockError,
     MovementKind,
     NewSaleLine,
+    PaymentMethod,
+    RecountItem,
     Sale,
     SaleLine,
     SaleScan,
@@ -53,6 +56,7 @@ from app.modules.stock.models import (
 __all__ = [
     "Delivery",
     "DuplicateSKUError",
+    "EmptySaleError",
     "InsufficientStockError",
     "MovementKind",
     "ProductNotFoundError",
@@ -135,6 +139,13 @@ class ProductService(ProductServiceInterface):
     def history(self, sku: str, *, limit: int = 50, offset: int = 0) -> list[StockMovement]:
         self._catalogue.get(sku)  # 404 for a product this shop doesn't have
         return self._stock.movements(sku, limit=limit, offset=offset)
+
+    @override
+    def recount_list(self) -> list[RecountItem]:
+        below = self._stock.below_zero()
+        names = {p.sku: p.name for sku in below for p in self._catalogue.list_all(sku=sku)}
+        return [RecountItem(sku=sku, name=names.get(sku), quantity=quantity)
+                for sku, quantity in below.items()]
 
     @override
     def retire(self, sku: str) -> Product | None:
@@ -268,3 +279,10 @@ class SaleService(SaleServiceInterface):
         if line is None:
             raise UnknownSaleError(sale_id)
         return line
+
+    @override
+    def complete(self, sale_id: UUID, payment_method: PaymentMethod) -> Sale:
+        sale = self._sales.complete(sale_id, payment_method)
+        if sale is None:
+            raise UnknownSaleError(sale_id)
+        return sale

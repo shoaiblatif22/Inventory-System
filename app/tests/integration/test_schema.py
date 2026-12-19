@@ -32,7 +32,7 @@ def rls_tables(conn):
 def test_migrations_install_each_modules_tables_in_its_own_database(migrated_dbs):
     versions = {
         "catalogue": [("1", True)],
-        "stock": [(str(version), True) for version in range(1, 8)],
+        "stock": [(str(version), True) for version in range(1, 9)],
     }
     for module, url in migrated_dbs.items():
         with connect(url) as conn:
@@ -84,8 +84,7 @@ def test_app_role_sees_and_writes_only_its_shop(migrated_dbs):
         with pytest.raises(errors.InsufficientPrivilege), conn.transaction():
             conn.execute("INSERT INTO stock_levels (organisation_id, sku) VALUES (%s, 'Y')",
                          (shop_b,))
-        with pytest.raises(errors.CheckViolation), conn.transaction():
-            conn.execute("UPDATE stock_levels SET quantity_on_hand = -1")
+        conn.execute("UPDATE stock_levels SET quantity_on_hand = -1")  # a till sale can
         conn.execute(SHOP, (str(shop_b),))
         assert one(conn, "SELECT count(*) FROM stock_levels") == 0
 

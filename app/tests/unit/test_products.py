@@ -129,7 +129,7 @@ def test_list_all_filters_by_sku_and_archived_status(service):
 
 def test_create_rejects_negative_quantity():
     with pytest.raises(ValidationError):
-        Product(sku="ABC-1", name="Widget", quantity=-1)
+        NewProduct(sku="ABC-1", name="Widget", price_pence=100, quantity=-1)
 
 
 @pytest.mark.parametrize(("delta", "quantity"), [(2, 7), (-2, 3), (-5, 0), (0, 5)])
@@ -240,3 +240,13 @@ def test_history_is_newest_first_and_paginated():
 def test_history_of_unknown_product_is_not_found(service):
     with pytest.raises(ProductNotFoundError):
         service.history("NOPE")
+
+
+@pytest.mark.parametrize(("gross", "rate", "vat"), [
+    (120, "standard", 20), (90, "standard", 15), (1, "standard", 0), (3, "standard", 1),
+    (50, "reduced", 2), (105, "reduced", 5), (100, "zero", 0), (100, "exempt", 0),
+])
+def test_vat_is_included_in_the_price_and_rounded_to_the_penny(gross, rate, vat):
+    from app.modules.stock.models import vat_in
+
+    assert vat_in(gross, VatRate(rate)) == vat

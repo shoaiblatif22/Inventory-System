@@ -14,6 +14,8 @@ from app.modules.catalogue.models import (
 from app.modules.stock.models import (
     MovementKind,
     NewSaleLine,
+    PaymentMethod,
+    RecountItem,
     Sale,
     SaleLine,
     SaleScan,
@@ -36,13 +38,17 @@ class StockStore(ABC):
     def adjust(
         self, sku: str, delta: int, kind: MovementKind, note: str | None = None,
     ) -> int | None:
-        """Apply the delta only if the quantity stays at zero or above, and record it as one
-        movement of this kind, with the note, in the same transaction. Returns the new quantity, or None if
-        it would go negative (then nothing is written)."""
+        """Apply the delta and record it as one movement of this kind, with the note, in the
+        same transaction. A decrease must leave the quantity at zero or above: otherwise
+        nothing is written and None is returned. Returns the new quantity."""
 
     @abstractmethod
     def movements(self, sku: str, *, limit: int, offset: int) -> list[StockMovement]:
         """The product's movements, newest first."""
+
+    @abstractmethod
+    def below_zero(self) -> dict[str, int]:
+        """Products whose recorded stock is below zero (sold while the record said none)."""
 
     @abstractmethod
     def has_record(self, sku: str) -> bool:
@@ -89,6 +95,10 @@ class ProductServiceInterface(ABC):
     def history(self, sku: str, *, limit: int = 50, offset: int = 0) -> list[StockMovement]:
         """The product's stock movements, newest first. Raises ProductNotFoundError if the SKU
         doesn't exist in this shop."""
+
+    @abstractmethod
+    def recount_list(self) -> list[RecountItem]:
+        """Products whose recorded stock is below zero, to count again."""
 
     @abstractmethod
     def retire(self, sku: str) -> Product | None:
@@ -188,6 +198,14 @@ class SaleStore(ABC):
         returns its original line. Returns None if the sale doesn't exist, and raises
         SaleClosedError if it is no longer open."""
 
+    @abstractmethod
+    def complete(self, sale_id: UUID, payment_method: PaymentMethod) -> Sale | None:
+        """In one transaction: one sale movement per line takes its units out of stock (stock
+        may go below zero), and the sale is marked completed with the payment method.
+        Completing a completed sale returns it unchanged and writes nothing. Returns None if
+        the sale doesn't exist; raises SaleClosedError if it was cancelled and EmptySaleError
+        if it has no lines."""
+
 
 class SaleServiceInterface(ABC):
     """Till sales: a basket of scanned items, completed with a payment method."""
@@ -206,3 +224,8 @@ class SaleServiceInterface(ABC):
         current price and VAT rate. Stock doesn't change until the sale completes. Raises
         UnknownBarcodeError, ArchivedProductError, UnpricedProductError, UnknownSaleError or
         SaleClosedError."""
+
+    @abstractmethod
+    def complete(self, sale_id: UUID, payment_method: PaymentMethod) -> Sale:
+        """See SaleStore.complete. Raises UnknownSaleError, SaleClosedError or
+        EmptySaleError."""

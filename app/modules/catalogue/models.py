@@ -18,21 +18,23 @@ class VatRate(StrEnum):
 
 class Product(BaseModel):
     """Immutable product snapshot. The catalogue owns everything but `quantity`, which the
-    stock module fills in from its own database."""
+    stock module fills in from its own database. It can be below zero after a till sale of an
+    item the record said was out of stock."""
 
     model_config = ConfigDict(frozen=True)
 
     sku: str = Field(min_length=1)
     name: str = Field(min_length=1)
-    quantity: int = Field(default=0, strict=True, ge=0)
+    quantity: int = Field(default=0, strict=True)
     price_pence: int | None = Field(default=None, strict=True, ge=0)
     vat_rate: VatRate = VatRate.STANDARD
     archived: bool = Field(default=False, strict=True)
 
 
 class NewProduct(Product):
-    """Request to create a product, which must have a price."""
+    """Request to create a product, which must have a price and can't start below zero."""
 
+    quantity: int = Field(default=0, strict=True, ge=0)
     price_pence: int = Field(strict=True, ge=0)
 
 
