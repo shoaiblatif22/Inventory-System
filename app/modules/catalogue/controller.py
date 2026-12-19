@@ -28,16 +28,16 @@ CsvFile = Annotated[bytes, Body(media_type="text/csv", description=(
 
 def create_router(get_service: Callable[..., BarcodeServiceInterface]) -> APIRouter:
     router = APIRouter(tags=["barcodes"])
-    Service = Annotated[BarcodeServiceInterface, Depends(get_service)]
+    Barcodes = Annotated[BarcodeServiceInterface, Depends(get_service)]
 
     @router.post(
         "/products/{sku}/barcodes", status_code=status.HTTP_201_CREATED, response_model=Barcode,
         responses={**_NO_PRODUCT, 409: {"description": "Barcode already on a product in this shop"}},
     )
-    def add_barcode(sku: str, barcode: Barcode, service: Service) -> Barcode:
+    def add_barcode(sku: str, barcode: Barcode, barcodes: Barcodes) -> Barcode:
         """Attach a barcode. Use `units_per_scan` above 1 for case or multipack barcodes."""
         try:
-            return service.add(sku, barcode)
+            return barcodes.add(sku, barcode)
         except UnknownProductError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found") from exc
         except BarcodeInUseError as exc:
@@ -47,9 +47,9 @@ def create_router(get_service: Callable[..., BarcodeServiceInterface]) -> APIRou
             ) from exc
 
     @router.get("/products/{sku}/barcodes", responses=_NO_PRODUCT)
-    def list_barcodes(sku: str, service: Service) -> list[Barcode]:
+    def list_barcodes(sku: str, barcodes: Barcodes) -> list[Barcode]:
         try:
-            return service.list_for(sku)
+            return barcodes.list_for(sku)
         except UnknownProductError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found") from exc
 
@@ -57,9 +57,9 @@ def create_router(get_service: Callable[..., BarcodeServiceInterface]) -> APIRou
         "/products/{sku}/barcodes/{barcode}", status_code=status.HTTP_204_NO_CONTENT,
         responses={404: {"description": "Product or barcode not found"}},
     )
-    def remove_barcode(sku: str, barcode: str, service: Service) -> Response:
+    def remove_barcode(sku: str, barcode: str, barcodes: Barcodes) -> Response:
         try:
-            service.remove(sku, barcode)
+            barcodes.remove(sku, barcode)
         except (UnknownProductError, UnknownBarcodeError) as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Barcode not found") from exc
         return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -69,7 +69,7 @@ def create_router(get_service: Callable[..., BarcodeServiceInterface]) -> APIRou
 
 def create_import_router(get_service: Callable[..., ImportServiceInterface]) -> APIRouter:
     router = APIRouter(tags=["product imports"])
-    Service = Annotated[ImportServiceInterface, Depends(get_service)]
+    Imports = Annotated[ImportServiceInterface, Depends(get_service)]
 
     @router.post(
         "/products/imports", status_code=status.HTTP_201_CREATED, response_model=ProductImport,
@@ -79,7 +79,7 @@ def create_import_router(get_service: Callable[..., ImportServiceInterface]) -> 
             422: {"description": "Not UTF-8, or a required column is missing"},
         },
     )
-    def run_import(file: CsvFile, service: Service) -> ProductImport:
+    def run_import(file: CsvFile, imports: Imports) -> ProductImport:
         """Import a CSV file and return the outcome: counts, and each rejected row with its
         line number and reason. Existing SKUs are updated, so uploading the same file again
         is safe."""
@@ -90,7 +90,7 @@ def create_import_router(get_service: Callable[..., ImportServiceInterface]) -> 
         except UnicodeDecodeError as exc:
             raise HTTPException(422, "File must be UTF-8 CSV") from exc
         try:
-            return service.run(source)
+            return imports.run(source)
         except InvalidImportError as exc:
             raise HTTPException(422, str(exc)) from exc
         except ShopRequiredError as exc:
@@ -100,10 +100,10 @@ def create_import_router(get_service: Callable[..., ImportServiceInterface]) -> 
         "/products/imports/{import_id}", response_model=ProductImport,
         responses={404: {"description": "Import not found"}},
     )
-    def get_import(import_id: UUID, service: Service) -> ProductImport:
+    def get_import(import_id: UUID, imports: Imports) -> ProductImport:
         """A past import's counts, and each rejected row with its line number and reason."""
         try:
-            return service.get(import_id)
+            return imports.get(import_id)
         except UnknownImportError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Import not found") from exc
 

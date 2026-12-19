@@ -17,10 +17,9 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
 
-from app.modules.catalogue.service import (
+from app.modules.catalogue.interfaces import BarcodeServiceInterface, ImportServiceInterface
+from app.modules.catalogue.models import (
     BarcodeInUseError,
-    BarcodeServiceInterface,
-    ImportServiceInterface,
     InvalidImportError,
     ProductChanges,
     ShopRequiredError,
@@ -29,7 +28,8 @@ from app.modules.catalogue.service import (
     UnknownProductError,
     VatRate,
 )
-from app.modules.stock.service import ProductNotFoundError, ProductServiceInterface
+from app.modules.catalogue.models import UnknownProductError as ProductNotFoundError
+from app.modules.stock.interfaces import ProductServiceInterface
 from ui.forms import BarcodeForm, ProductForm, StockForm, field_errors
 
 HERE = Path(__file__).parent

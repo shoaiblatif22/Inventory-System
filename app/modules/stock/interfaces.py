@@ -4,7 +4,7 @@ classes together (Dependency Inversion Principle)."""
 
 from abc import ABC, abstractmethod
 
-from app.modules.catalogue.service import (
+from app.modules.catalogue.models import (
     NewProduct,
     Product,
     ProductChanges,

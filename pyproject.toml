@@ -43,7 +43,7 @@ strict = true
 root_packages = ["app", "ui"]
 
 [[tool.importlinter.contracts]]
-name = "Catalogue is accessible only through its service API"
+name = "Catalogue is accessible only through its interfaces, models and service module"
 type = "protected"
 protected_modules = ["app.modules.catalogue"]
 allowed_importers = [
@@ -51,11 +51,17 @@ allowed_importers = [
     "app.__main__",  # wires repository -> service -> controller
     "app.tests.**",  # tests wire real repositories
 ]
-ignore_imports = ["** -> app.modules.catalogue.service"]
+# Public API for other packages: the service interfaces, their types, and the service module
+# that app.__main__ uses to wire the concrete classes.
+ignore_imports = [
+    "** -> app.modules.catalogue.interfaces",
+    "** -> app.modules.catalogue.models",
+    "** -> app.modules.catalogue.service",
+]
 unmatched_ignore_imports_alerting = "none"
 
 [[tool.importlinter.contracts]]
-name = "Stock is accessible only through its service API"
+name = "Stock is accessible only through its interfaces, models and service module"
 type = "protected"
 protected_modules = ["app.modules.stock"]
 allowed_importers = [
@@ -63,7 +69,13 @@ allowed_importers = [
     "app.__main__",  # wires repository -> service -> controller
     "app.tests.**",  # tests wire real repositories
 ]
-ignore_imports = ["** -> app.modules.stock.service"]
+# Public API for other packages: the service interfaces, their types, and the service module
+# that app.__main__ uses to wire the concrete classes.
+ignore_imports = [
+    "** -> app.modules.stock.interfaces",
+    "** -> app.modules.stock.models",
+    "** -> app.modules.stock.service",
+]
 unmatched_ignore_imports_alerting = "none"
 
 [[tool.importlinter.contracts]]
@@ -73,13 +85,9 @@ containers = ["app.modules.catalogue", "app.modules.stock"]
 layers = ["controller", "service", "repository"]
 
 [[tool.importlinter.contracts]]
-name = "Catalogue controller depends on service interfaces, not the implementation"
+name = "Controllers depend on service interfaces, never on a service implementation"
 type = "forbidden"
-source_modules = ["app.modules.catalogue.controller"]
-forbidden_modules = ["app.modules.catalogue.service"]
-
-[[tool.importlinter.contracts]]
-name = "Stock controller depends on service interfaces, not the implementation"
-type = "forbidden"
-source_modules = ["app.modules.stock.controller"]
-forbidden_modules = ["app.modules.stock.service"]
+source_modules = [
+    "app.modules.catalogue.controller", "app.modules.stock.controller", "ui.controller", "ui.forms",
+]
+forbidden_modules = ["app.modules.catalogue.service", "app.modules.stock.service"]
