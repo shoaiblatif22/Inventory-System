@@ -44,5 +44,5 @@ USER 1000:1000
 EXPOSE 8000
 
 # Use entrypoint script for additional validation
-ENTRYPOINT ["docker-entrypoint.sh"]
+ENTRYPOINT ["/app/docker-entrypoint.sh"]
 CMD ["python", "-m", "app"]
