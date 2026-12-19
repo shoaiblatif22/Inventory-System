@@ -36,6 +36,7 @@ class StockMovement(BaseModel):
     quantity_change: int
     note: str | None
     created_at: datetime
+    stock_take_id: UUID | None = None
 
 
 StockTakeStatus = Literal["open", "completed", "cancelled"]
@@ -85,3 +86,45 @@ class ScanResult(BaseModel):
     sku: str
     units_added: int
     counted: int
+
+
+class CountedLine(BaseModel):
+    """A counted product in a stock take review."""
+
+    sku: str
+    name: str | None  # None if the product has since been deleted from the catalogue
+    counted: int
+    recorded: int
+    difference: int  # counted - recorded
+
+
+class UncountedLine(BaseModel):
+    """An active product that hasn't been scanned in this stock take yet."""
+
+    sku: str
+    name: str
+    recorded: int
+
+
+class StockTakeReview(BaseModel):
+    stock_take: StockTake
+    counted: list[CountedLine]
+    not_counted: list[UncountedLine]
+
+
+class CompleteStockTake(BaseModel):
+    """full_count: products not scanned are set to zero. Otherwise they are left unchanged."""
+
+    full_count: bool = False
+
+
+class StockTakeAdjustment(BaseModel):
+    sku: str
+    quantity_change: int
+
+
+class StockTakeCompletion(BaseModel):
+    """The completed stock take and the count movement written for each product it changed."""
+
+    stock_take: StockTake
+    adjustments: list[StockTakeAdjustment]

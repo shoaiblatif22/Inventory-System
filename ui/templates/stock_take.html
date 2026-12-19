@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Stock take{% endblock %}
+{% block head %}
+{% if stock_take.status == "open" %}<script src="/static/stock-take.js" defer></script>{% endif %}
+{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Stock take <span class="sku">started {{ stock_take.started_at.strftime("%d %b %H:%M") }}</span></h1>
+  <a class="button" href="/back-office/stock-takes/{{ stock_take.id }}/review">Review and complete</a>
+</div>
+
+{% if stock_take.status == "open" %}
+<div id="scan-screen" class="card scan-screen" data-stock-take-id="{{ stock_take.id }}">
+  <p id="scan-status" class="scan-status" role="status" aria-live="polite">Ready. Scan an item.</p>
+  <p class="hint">Scans are captured wherever the cursor is. If the connection drops, keep
+  scanning: <span id="scan-queue">0</span> scans waiting to send.</p>
+  <form id="create-product" class="create-product" hidden data-typing hx-boost="false">
+    <h2>Create product for barcode <span class="mono" id="new-barcode"></span></h2>
+    <label>SKU <input name="sku" required autocomplete="off"></label>
+    <label>Name <input name="name" required autocomplete="off"></label>
+    <label>Price (pence) <input name="price_pence" type="number" min="0" required></label>
+    <button class="button primary" type="submit">Create and count it</button>
+    <button class="link" type="button" data-dismiss>Skip</button>
+    <p class="danger" id="create-error" role="alert"></p>
+  </form>
+</div>
+{% else %}
+<p class="flash" role="status">This stock take is {{ stock_take.status }}. Scans are no longer accepted.</p>
+{% endif %}
+
+<div class="card table-card">
+  <table>
+    <thead><tr><th>SKU</th><th class="num">Counted</th></tr></thead>
+    <tbody id="counts">
+      {% for count in stock_take.counts %}
+      <tr data-sku="{{ count.sku }}"><td class="mono">{{ count.sku }}</td><td class="num">{{ count.counted }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

@@ -47,6 +47,7 @@ erDiagram
         text kind "receipt, adjustment, sale or count"
         integer quantity_change "never zero"
         text note "optional, such as a write-off reason"
+        uuid stock_take_id FK "set on count movements only"
         timestamptz created_at
     }
 ```

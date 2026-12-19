@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Review stock take{% endblock %}
+{% block content %}
+{% set stock_take = (review or completion).stock_take %}
+<a class="back" href="/back-office/stock-takes/{{ stock_take.id }}" hx-boost="false">← Back to scanning</a>
+<div class="page-head"><h1>{% if completion %}Stock take completed{% else %}Review stock take{% endif %}</h1></div>
+
+{% if completion %}
+<div class="card table-card">
+  <table>
+    <thead><tr><th>SKU</th><th class="num">Stock changed by</th></tr></thead>
+    <tbody>
+      {% for adjustment in completion.adjustments %}
+      <tr><td class="mono">{{ adjustment.sku }}</td><td class="num">{{ "%+d" | format(adjustment.quantity_change) }}</td></tr>
+      {% else %}
+      <tr><td colspan="2" class="muted">Every count already matched recorded stock.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<h2 class="section-title">Counted</h2>
+<div class="card table-card">
+  <table>
+    <thead><tr><th>SKU</th><th>Name</th><th class="num">Counted</th><th class="num">Recorded</th><th class="num">Difference</th></tr></thead>
+    <tbody>
+      {% for line in review.counted %}
+      <tr>
+        <td class="mono">{{ line.sku }}</td><td>{{ line.name or "" }}</td>
+        <td class="num">{{ line.counted }}</td><td class="num">{{ line.recorded }}</td>
+        <td class="num"><span {% if line.difference %}class="low"{% endif %}>{{ "%+d" | format(line.difference) }}</span></td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="muted">Nothing scanned yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<h2 class="section-title">Not counted</h2>
+<div class="card table-card">
+  <table>
+    <thead><tr><th>SKU</th><th>Name</th><th class="num">Recorded</th></tr></thead>
+    <tbody>
+      {% for line in review.not_counted %}
+      <tr><td class="mono">{{ line.sku }}</td><td>{{ line.name }}</td><td class="num">{{ line.recorded }}</td></tr>
+      {% else %}
+      <tr><td colspan="3" class="muted">Every active product has been counted.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% if stock_take.status == "open" %}
+<div class="card stack review-actions">
+  <form method="post" action="/back-office/stock-takes/{{ stock_take.id }}/complete">
+    <label><input type="checkbox" name="full_count" value="true"> Full count: set products I
+    didn't scan to zero</label>
+    <p class="hint">Otherwise products you didn't scan keep their recorded stock. Sales made
+    while you counted are kept either way.</p>
+    <button class="button primary" type="submit">Complete stock take</button>
+  </form>
+  <form method="post" action="/back-office/stock-takes/{{ stock_take.id }}/cancel">
+    <button class="link danger" type="submit">Cancel stock take (keeps counts, stock unchanged)</button>
+  </form>
+</div>
+{% else %}
+<p class="flash">This stock take is {{ stock_take.status }}.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

@@ -29,7 +29,12 @@ from app.modules.catalogue.models import (
     VatRate,
 )
 from app.modules.catalogue.models import UnknownProductError as ProductNotFoundError
-from app.modules.stock.interfaces import ProductServiceInterface
+from app.modules.stock.interfaces import ProductServiceInterface, StockTakeServiceInterface
+from app.modules.stock.models import (
+    StockTakeClosedError,
+    StockTakeOpenError,
+    UnknownStockTakeError,
+)
 from ui.forms import BarcodeForm, ProductForm, StockForm, field_errors
 
 HERE = Path(__file__).parent
@@ -237,5 +242,87 @@ def create_router(
         except UnknownImportError:
             return page(request, "not_found.html", status.HTTP_404_NOT_FOUND, what="import")
         return page(request, "import_result.html", result=result)
+
+    return router
+
+
+def create_stock_take_router(
+    get_stock_takes: Callable[..., StockTakeServiceInterface],
+) -> APIRouter:
+    """Stock take pages: start or resume, the scanning screen, review, complete and cancel.
+    The scanning screen sends scans straight to the JSON API from ui/static/stock-take.js."""
+    router = APIRouter(include_in_schema=False, prefix="/back-office/stock-takes")
+    StockTakeServiceDep = Annotated[StockTakeServiceInterface, Depends(get_stock_takes)]
+
+    def page(
+        request: Request, name: str, code: int = status.HTTP_200_OK, **context: Any,
+    ) -> HTMLResponse:
+        context.setdefault("message", request.query_params.get("message", ""))
+        context.setdefault("section", "stock-take")
+        return templates.TemplateResponse(request, name, context, status_code=code)
+
+    def missing(request: Request) -> HTMLResponse:
+        return page(request, "not_found.html", status.HTTP_404_NOT_FOUND, what="stock take")
+
+    @router.get("")
+    def stock_takes_page(request: Request) -> HTMLResponse:
+        return page(request, "stock_takes.html")
+
+    @router.post("")
+    def start_stock_take(stock_take_service: StockTakeServiceDep) -> RedirectResponse:
+        """Start a stock take, or resume the open one."""
+        try:
+            stock_take_id = stock_take_service.start().id
+        except StockTakeOpenError as open_one:
+            stock_take_id = open_one.open_id
+        return _redirect(f"/back-office/stock-takes/{stock_take_id}")
+
+    @router.get("/{stock_take_id}")
+    def scan_screen(
+        request: Request, stock_take_id: UUID, stock_take_service: StockTakeServiceDep,
+    ) -> HTMLResponse:
+        try:
+            stock_take = stock_take_service.get(stock_take_id)
+        except UnknownStockTakeError:
+            return missing(request)
+        return page(request, "stock_take.html", stock_take=stock_take)
+
+    @router.get("/{stock_take_id}/review")
+    def review_page(
+        request: Request, stock_take_id: UUID, stock_take_service: StockTakeServiceDep,
+    ) -> HTMLResponse:
+        try:
+            review = stock_take_service.review(stock_take_id)
+        except UnknownStockTakeError:
+            return missing(request)
+        return page(request, "stock_take_review.html", review=review, completion=None)
+
+    @router.post("/{stock_take_id}/complete")
+    def complete(
+        request: Request, stock_take_id: UUID, stock_take_service: StockTakeServiceDep,
+        full_count: Annotated[bool, Form()] = False,
+    ) -> Response:
+        try:
+            completion = stock_take_service.complete(stock_take_id, full_count=full_count)
+        except UnknownStockTakeError:
+            return missing(request)
+        except StockTakeClosedError:
+            return _redirect(f"/back-office/stock-takes/{stock_take_id}/review",
+                             "This stock take was cancelled, so it can't be completed.")
+        return page(request, "stock_take_review.html", review=None, completion=completion,
+                    message="Stock take completed. Stock now matches the counts.")
+
+    @router.post("/{stock_take_id}/cancel")
+    def cancel(
+        request: Request, stock_take_id: UUID, stock_take_service: StockTakeServiceDep,
+    ) -> Response:
+        try:
+            stock_take_service.cancel(stock_take_id)
+        except UnknownStockTakeError:
+            return missing(request)
+        except StockTakeClosedError:
+            return _redirect("/back-office/stock-takes", "That stock take was already closed.")
+        return _redirect("/back-office/stock-takes",
+                         "Stock take cancelled. Its counts are kept; stock didn't change.")
 
     return router

@@ -13,7 +13,9 @@ from app.modules.stock.models import (
     ScanResult,
     StockMovement,
     StockTake,
+    StockTakeAdjustment,
     StockTakeClosedError,
+    StockTakeCompletion,
     StockTakeCount,
 )
 
@@ -46,7 +48,8 @@ class StockRepository(StockStore):
     @override
     def movements(self, sku: str, *, limit: int, offset: int) -> list[StockMovement]:
         rows = self._connection.execute(text("""
-            SELECT kind, quantity_change, note, created_at FROM public.stock_movements
+            SELECT kind, quantity_change, note, created_at, stock_take_id
+            FROM public.stock_movements
             WHERE sku = :sku ORDER BY id DESC LIMIT :limit OFFSET :offset
         """), {"sku": sku, "limit": limit, "offset": offset}).mappings()
         return [StockMovement.model_validate(dict(row)) for row in rows]
@@ -173,3 +176,80 @@ class StockTakeRepository(StockTakeStore):
             WHERE stock_take_id = :take AND scan_id = :scan
         """), params).mappings().one_or_none()
         return None if row is None else ScanResult.model_validate(dict(row))
+
+    @override
+    def complete(self, stock_take_id: UUID, *, full_count: bool) -> StockTakeCompletion | None:
+        status = self._connection.execute(text(
+            "SELECT status FROM public.stock_takes WHERE id = :id FOR UPDATE"
+        ), {"id": stock_take_id}).scalar_one_or_none()
+        if status is None:
+            return None
+        if status == "cancelled":
+            raise StockTakeClosedError(stock_take_id)
+        if status == "open":
+            for sku, counted in self._targets(stock_take_id, full_count):
+                self._set_count(stock_take_id, sku, counted)
+            self._connection.execute(text("""
+                UPDATE public.stock_takes SET status = 'completed', ended_at = now()
+                WHERE id = :id
+            """), {"id": stock_take_id})
+        stock_take = self.get(stock_take_id)
+        assert stock_take is not None
+        adjustments = self._connection.execute(text("""
+            SELECT sku, quantity_change FROM public.stock_movements
+            WHERE stock_take_id = :id ORDER BY sku
+        """), {"id": stock_take_id}).mappings()
+        return StockTakeCompletion(
+            stock_take=stock_take,
+            adjustments=[StockTakeAdjustment.model_validate(dict(a)) for a in adjustments],
+        )
+
+    def _targets(self, stock_take_id: UUID, full_count: bool) -> list[tuple[str, int | None]]:
+        """The products to set: each counted product with its count, and with a full count,
+        each stocked product that wasn't scanned (None: it goes to zero)."""
+        rows = self._connection.execute(text("""
+            SELECT sku, counted FROM public.stock_take_counts WHERE stock_take_id = :id
+            UNION ALL
+            SELECT levels.sku, NULL FROM public.stock_levels levels
+            WHERE :full_count AND levels.quantity_on_hand > 0 AND NOT EXISTS (
+                SELECT FROM public.stock_take_counts counts
+                WHERE counts.stock_take_id = :id AND counts.sku = levels.sku
+            )
+            ORDER BY 1
+        """), {"id": stock_take_id, "full_count": full_count})
+        return [(sku, counted) for sku, counted in rows]
+
+    def _set_count(self, stock_take_id: UUID, sku: str, counted: int | None) -> None:
+        """Set the product to its count plus the non-count movements (sales, deliveries,
+        adjustments) made since it was last scanned, never below zero, with one count
+        movement for the change. The stock level row is locked before anything is read, so a
+        sale either commits first and is included, or waits until completion commits."""
+        self._connection.execute(text("""
+            INSERT INTO public.stock_levels (sku) VALUES (:sku)
+            ON CONFLICT (organisation_id, sku) DO NOTHING
+        """), {"sku": sku})
+        current: int = self._connection.execute(text("""
+            SELECT quantity_on_hand FROM public.stock_levels WHERE sku = :sku FOR UPDATE
+        """), {"sku": sku}).scalar_one()
+        target = 0
+        if counted is not None:
+            since: int = self._connection.execute(text("""
+                SELECT COALESCE(sum(moves.quantity_change), 0) FROM public.stock_movements moves
+                JOIN public.stock_take_counts counts
+                  ON counts.stock_take_id = :take AND counts.sku = moves.sku
+                WHERE moves.sku = :sku AND moves.kind <> 'count'
+                  AND moves.created_at > counts.updated_at
+            """), {"sku": sku, "take": stock_take_id}).scalar_one()
+            target = max(0, counted + since)
+        if target == current:
+            return
+        params = {"sku": sku, "change": target - current, "take": stock_take_id}
+        self._connection.execute(text("""
+            UPDATE public.stock_levels
+            SET quantity_on_hand = quantity_on_hand + :change, updated_at = now()
+            WHERE sku = :sku
+        """), params)
+        self._connection.execute(text("""
+            INSERT INTO public.stock_movements (sku, kind, quantity_change, stock_take_id)
+            VALUES (:sku, 'count', :change, :take)
+        """), params)

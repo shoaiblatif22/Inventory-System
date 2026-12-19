@@ -1,4 +1,4 @@
-"""Stock takes (#32, #33) through the API, against real PostgreSQL."""
+"""Stock takes (#32 to #35) through the API, against real PostgreSQL."""
 
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -10,7 +10,7 @@ from sqlalchemy import create_engine, text
 
 from app.__main__ import app
 from app.modules.stock.models import StockTakeClosedError
-from app.modules.stock.repository import StockTakeRepository
+from app.modules.stock.repository import StockRepository, StockTakeRepository
 from app.tests.integration.database import connect
 
 
@@ -166,3 +166,172 @@ def test_concurrent_retries_of_one_scan_count_once(migrated_dbs):
                 store.scan(take, uuid4(), "COLA", 1)
     finally:
         engine.dispose()
+
+
+def add_product(client, shop, sku, quantity=0, barcode=None):
+    body = {"sku": sku, "name": sku.title(), "price_pence": 100, "quantity": quantity}
+    assert client.post("/products", headers=shop, json=body).status_code == 201
+    if barcode:
+        assert client.post(f"/products/{sku}/barcodes", headers=shop,
+                           json={"value": barcode}).status_code == 201
+
+
+def test_review_compares_counted_with_recorded_and_lists_the_rest(api):
+    client, shop_a, _ = api
+    add_product(client, shop_a, "CRISPS", quantity=4, barcode="5000000000001")
+    add_product(client, shop_a, "GUM", quantity=2)
+    add_product(client, shop_a, "OLD", quantity=1)
+    client.patch("/products/OLD", headers=shop_a, json={"archived": True})
+    take = client.post("/stock-takes", headers=shop_a).json()["id"]
+    scan(client, shop_a, take, barcode="15000112637929")  # 12 COLA, recorded 7
+    scan(client, shop_a, take, barcode="5000000000001")  # 1 CRISPS, recorded 4
+
+    review = client.get(f"/stock-takes/{take}/review", headers=shop_a)
+
+    assert review.status_code == 200
+    assert review.json()["counted"] == [
+        {"sku": "COLA", "name": "Cola", "counted": 12, "recorded": 7, "difference": 5},
+        {"sku": "CRISPS", "name": "Crisps", "counted": 1, "recorded": 4, "difference": -3},
+    ]
+    assert review.json()["not_counted"] == [{"sku": "GUM", "name": "Gum", "recorded": 2}]
+    assert client.get(f"/stock-takes/{uuid4()}/review", headers=shop_a).status_code == 404
+
+
+def test_completion_keeps_sales_made_during_the_count(api, migrated_dbs):
+    client, shop_a, _ = api
+    take = client.post("/stock-takes", headers=shop_a).json()["id"]
+    for _ in range(10):
+        scan(client, shop_a, take)  # counted 10 (recorded 7)
+    # A sale at the till after COLA was counted (the stock module records it as a sale).
+    url = migrated_dbs["stock"].set(username="inventory_api", password="local-app")
+    engine = create_engine(url)
+    try:
+        with engine.begin() as connection:
+            connection.execute(text("SELECT set_config('app.organisation_id', :s, true)"),
+                               {"s": shop_a["X-Organisation-ID"]})
+            assert StockRepository(connection).adjust("COLA", -1, "sale") == 6
+    finally:
+        engine.dispose()
+
+    completed = client.post(f"/stock-takes/{take}/complete", headers=shop_a)
+
+    assert completed.status_code == 200
+    assert completed.json()["stock_take"]["status"] == "completed"
+    assert completed.json()["adjustments"] == [{"sku": "COLA", "quantity_change": 3}]
+    assert client.get("/products/COLA", headers=shop_a).json()["quantity"] == 9
+    latest = client.get("/products/COLA/stock-history", headers=shop_a).json()[0]
+    assert (latest["kind"], latest["quantity_change"], latest["stock_take_id"]) == (
+        "count", 3, take,
+    )
+
+
+def test_partial_count_leaves_unscanned_products_and_full_count_zeroes_them(api):
+    client, shop_a, _ = api
+    add_product(client, shop_a, "GUM", quantity=2)
+    partial = client.post("/stock-takes", headers=shop_a).json()["id"]
+    scan(client, shop_a, partial)
+    assert client.post(f"/stock-takes/{partial}/complete", headers=shop_a,
+                       json={"full_count": False}).status_code == 200
+    assert client.get("/products/GUM", headers=shop_a).json()["quantity"] == 2
+    assert client.get("/products/COLA", headers=shop_a).json()["quantity"] == 1
+
+    full = client.post("/stock-takes", headers=shop_a).json()["id"]
+    scan(client, shop_a, full)
+    done = client.post(f"/stock-takes/{full}/complete", headers=shop_a,
+                       json={"full_count": True}).json()
+
+    assert done["adjustments"] == [{"sku": "GUM", "quantity_change": -2}]  # COLA unchanged
+    assert client.get("/products/GUM", headers=shop_a).json()["quantity"] == 0
+
+
+def test_completing_twice_returns_the_same_result_and_writes_nothing(api, migrated_dbs):
+    client, shop_a, _ = api
+    take = client.post("/stock-takes", headers=shop_a).json()["id"]
+    scan(client, shop_a, take, barcode="15000112637929")
+
+    first = client.post(f"/stock-takes/{take}/complete", headers=shop_a).json()
+    second = client.post(f"/stock-takes/{take}/complete", headers=shop_a,
+                         json={"full_count": True})
+
+    assert second.status_code == 200 and second.json() == first
+    assert first["adjustments"] == [{"sku": "COLA", "quantity_change": 5}]
+    with connect(migrated_dbs["stock"]) as conn:
+        assert conn.execute("SELECT count(*) FROM stock_movements WHERE kind = 'count'"
+                            ).fetchone()[0] == 1
+    assert scan(client, shop_a, take).status_code == 409  # completed: no more scans
+    assert client.post(f"/stock-takes/{take}/cancel", headers=shop_a).status_code == 409
+
+
+def test_cancelled_or_unknown_stock_take_cannot_be_completed(api):
+    client, shop_a, _ = api
+    take = client.post("/stock-takes", headers=shop_a).json()["id"]
+    client.post(f"/stock-takes/{take}/cancel", headers=shop_a)
+
+    assert client.post(f"/stock-takes/{take}/complete", headers=shop_a).status_code == 409
+    assert client.post(f"/stock-takes/{uuid4()}/complete", headers=shop_a).status_code == 404
+
+
+def test_a_sale_during_completion_is_not_lost(migrated_dbs, shop_api):
+    """A sale holding the product's row makes completion wait, then completion includes it."""
+    url = migrated_dbs["stock"].set(username="inventory_api", password="local-app")
+    engine = create_engine(url, pool_size=3, max_overflow=0)
+    shop_sql = text("SELECT set_config('app.organisation_id', :shop, true)")
+    shop = str(shop_api[0])
+    try:
+        with engine.begin() as connection:
+            connection.execute(shop_sql, {"shop": shop})
+            StockRepository(connection).adjust("COLA", 10, "receipt")
+            takes = StockTakeRepository(connection)
+            take = takes.start().id
+            takes.scan(take, uuid4(), "COLA", 10)
+
+        sale = engine.connect()
+        sale_txn = sale.begin()
+        sale.execute(shop_sql, {"shop": shop})
+        StockRepository(sale).adjust("COLA", -1, "sale")  # holds the row until commit
+
+        def complete():
+            with engine.begin() as connection:
+                connection.execute(shop_sql, {"shop": shop})
+                return StockTakeRepository(connection).complete(take, full_count=False)
+
+        with ThreadPoolExecutor(1) as pool:
+            pending = pool.submit(complete)
+            with pytest.raises(TimeoutError):
+                pending.result(timeout=1)  # waiting for the sale's lock
+            sale_txn.commit()
+            sale.close()
+            completion = pending.result(timeout=30)
+
+        assert completion.adjustments == []  # counted 10, sold 1 since: 9, already 9
+        with engine.begin() as connection:
+            connection.execute(shop_sql, {"shop": shop})
+            assert StockRepository(connection).quantities(["COLA"]) == {"COLA": 9}
+    finally:
+        engine.dispose()
+
+
+def test_back_office_pages_start_review_complete_and_cancel(api, monkeypatch, shop_api):
+    client, shop_a, _ = api
+    monkeypatch.setenv("DEV_ORGANISATION_ID", str(shop_api[0]))  # pages use the dev shop
+
+    assert "Start or resume stock take" in client.get("/back-office/stock-takes").text
+    started = client.post("/back-office/stock-takes", follow_redirects=False)
+    path = started.headers["location"]
+    take = path.rsplit("/", 1)[1]
+    assert client.post("/back-office/stock-takes", follow_redirects=False
+                       ).headers["location"] == path  # resumes the open one
+    screen = client.get(path).text
+    assert f'data-stock-take-id="{take}"' in screen and "stock-take.js" in screen
+    scan(client, shop_a, take, barcode="15000112637929")
+
+    review = client.get(f"{path}/review").text
+    assert "COLA" in review and "+5" in review and "Complete stock take" in review
+    done = client.post(f"{path}/complete", data={"full_count": "false"})
+    assert done.status_code == 200 and "Stock take completed" in done.text and "+5" in done.text
+    assert "stock-take.js" not in client.get(path).text  # closed: no scanning
+
+    second = client.post("/back-office/stock-takes", follow_redirects=False).headers["location"]
+    cancelled = client.post(f"{second}/cancel", follow_redirects=False)
+    assert "Stock+take+cancelled" in cancelled.headers["location"]
+    assert client.get(f"/back-office/stock-takes/{uuid4()}").status_code == 404

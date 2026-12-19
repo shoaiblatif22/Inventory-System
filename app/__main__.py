@@ -41,7 +41,12 @@ def product_service(catalogue: CatalogueConnection, stock: StockConnection) -> P
 def stock_take_service(
     catalogue: CatalogueConnection, stock: StockConnection,
 ) -> StockTakeService:
-    return StockTakeService(BarcodeService(BarcodeRepository(catalogue)), StockTakeRepository(stock))
+    return StockTakeService(
+        BarcodeService(BarcodeRepository(catalogue)),
+        ProductCatalogue(ProductRepository(catalogue)),
+        StockTakeRepository(stock),
+        StockRepository(stock),
+    )
 
 
 def create_app() -> FastAPI:
@@ -52,6 +57,7 @@ def create_app() -> FastAPI:
     api.include_router(stock_controller.create_router(product_service))
     api.include_router(stock_controller.create_stock_take_router(stock_take_service))
     api.include_router(web_controller.create_router(product_service, barcode_service, import_service))
+    api.include_router(web_controller.create_stock_take_router(stock_take_service))
     api.mount("/static", web_controller.static_files, name="static")
     return api
 
