@@ -32,6 +32,7 @@ from app.modules.stock.models import (
     RecountItem,
     Sale,
     SaleClosedError,
+    SaleCompletedError,
     SaleLine,
     SaleScan,
     ScanResult,
@@ -44,6 +45,7 @@ from app.modules.stock.models import (
     StockTakeReview,
     StockTakeScan,
     UnknownSaleError,
+    UnknownSaleLineError,
     UnknownStockTakeError,
     UnpricedProductError,
 )
@@ -369,5 +371,37 @@ def create_sale_router(get_service: Callable[..., SaleServiceInterface]) -> APIR
             raise HTTPException(status.HTTP_409_CONFLICT, "Sale was cancelled") from exc
         except EmptySaleError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, "Sale has no items") from exc
+
+    @router.delete(
+        "/{sale_id}/lines/{line_id}",
+        responses={404: {"description": "Unknown sale, or the sale has no such line"},
+                   409: {"description": "The sale is no longer open"}},
+    )
+    def remove_line(sale_id: UUID, line_id: UUID, sale_service: SaleServiceDep) -> Sale:
+        """Remove a mis-scanned line. Returns the sale without it, so the till can show the new
+        total. Stock is untouched: it only changes when a sale completes. Removing the same
+        line again returns the same sale."""
+        try:
+            return sale_service.remove_line(sale_id, line_id)
+        except UnknownSaleError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Sale not found") from exc
+        except UnknownSaleLineError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Line not found") from exc
+        except SaleClosedError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Sale is no longer open") from exc
+
+    @router.post(
+        "/{sale_id}/cancel",
+        responses={**_NO_SALE, 409: {"description": "The sale was completed"}},
+    )
+    def cancel_sale(sale_id: UUID, sale_service: SaleServiceDep) -> Sale:
+        """Cancel an open sale. Stock is untouched: it only changes when a sale completes.
+        Cancelling again returns the same sale."""
+        try:
+            return sale_service.cancel(sale_id)
+        except UnknownSaleError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Sale not found") from exc
+        except SaleCompletedError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Sale was completed") from exc
 
     return router

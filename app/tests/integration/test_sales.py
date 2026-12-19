@@ -192,3 +192,71 @@ def test_empty_unknown_or_invalid_completion(api):
     assert complete(client, shop_a, uuid4()).status_code == 404
     assert complete(client, shop_b, sale).status_code == 404
     assert complete(client, shop_a, sale, "cheque").status_code == 422
+
+
+def remove(client, shop, sale_id, line_id):
+    return client.delete(f"/sales/{sale_id}/lines/{line_id}", headers=shop)
+
+
+def cancel(client, shop, sale_id):
+    return client.post(f"/sales/{sale_id}/cancel", headers=shop)
+
+
+def test_removing_a_line_drops_it_from_the_basket_and_total(api, migrated_dbs):
+    client, shop_a, shop_b = api
+    sale = client.post("/sales", headers=shop_a).json()["id"]
+    kept = scan(client, shop_a, sale).json()
+    wrong = scan(client, shop_a, sale, barcode=CASE).json()
+
+    removed = remove(client, shop_a, sale, wrong["id"])
+    again = remove(client, shop_a, sale, wrong["id"])
+
+    assert removed.status_code == 200
+    assert [line["id"] for line in removed.json()["lines"]] == [kept["id"]]
+    assert removed.json()["total_pence"] == 90
+    assert again.status_code == 200 and again.json() == removed.json()
+    assert client.get(f"/sales/{sale}", headers=shop_a).json() == removed.json()
+    assert client.get("/products/COLA", headers=shop_a).json()["quantity"] == 7
+    assert remove(client, shop_a, sale, uuid4()).status_code == 404
+    assert remove(client, shop_b, sale, kept["id"]).status_code == 404
+
+    # Completion takes only the remaining line out of stock.
+    assert complete(client, shop_a, sale).json()["total_pence"] == 90
+    assert client.get("/products/COLA", headers=shop_a).json()["quantity"] == 6
+    assert remove(client, shop_a, sale, kept["id"]).status_code == 409
+    with connect(migrated_dbs["stock"]) as conn:
+        assert conn.execute("SELECT count(*) FROM sale_lines WHERE removed_at IS NOT NULL"
+                            ).fetchone()[0] == 1  # kept for the record
+
+
+def test_cancelling_twice_returns_the_same_sale_and_leaves_stock_alone(api, migrated_dbs):
+    client, shop_a, shop_b = api
+    sale = client.post("/sales", headers=shop_a).json()["id"]
+    line = scan(client, shop_a, sale).json()
+
+    first = cancel(client, shop_a, sale)
+    second = cancel(client, shop_a, sale)
+
+    assert first.status_code == 200
+    assert first.json()["status"] == "cancelled" and first.json()["closed_at"]
+    assert second.status_code == 200 and second.json() == first.json()
+    assert client.get("/products/COLA", headers=shop_a).json()["quantity"] == 7
+    with connect(migrated_dbs["stock"]) as conn:
+        assert conn.execute("SELECT count(*) FROM stock_movements").fetchone()[0] == 1  # opening
+    assert scan(client, shop_a, sale).status_code == 409
+    assert remove(client, shop_a, sale, line["id"]).status_code == 409
+    assert complete(client, shop_a, sale).status_code == 409
+    assert cancel(client, shop_b, sale).status_code == 404
+    assert cancel(client, shop_a, uuid4()).status_code == 404
+
+
+def test_a_completed_sale_cannot_be_cancelled(api):
+    client, shop_a, _ = api
+    sale = client.post("/sales", headers=shop_a).json()["id"]
+    scan(client, shop_a, sale)
+    complete(client, shop_a, sale)
+
+    refused = cancel(client, shop_a, sale)
+
+    assert refused.status_code == 409 and refused.json()["detail"] == "Sale was completed"
+    assert client.get(f"/sales/{sale}", headers=shop_a).json()["status"] == "completed"

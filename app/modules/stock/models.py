@@ -152,6 +152,14 @@ class UnpricedProductError(Exception):
     """The product has no price, so it can't be sold."""
 
 
+class UnknownSaleLineError(Exception):
+    """The sale has no line with this ID."""
+
+
+class SaleCompletedError(Exception):
+    """The sale was completed, so it can't be cancelled."""
+
+
 class EmptySaleError(Exception):
     """The sale has no lines, so there is nothing to complete."""
 

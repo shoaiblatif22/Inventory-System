@@ -15,6 +15,7 @@ from app.modules.stock.models import (
     PaymentMethod,
     Sale,
     SaleClosedError,
+    SaleCompletedError,
     SaleLine,
     ScanResult,
     StockMovement,
@@ -23,6 +24,7 @@ from app.modules.stock.models import (
     StockTakeClosedError,
     StockTakeCompletion,
     StockTakeCount,
+    UnknownSaleLineError,
 )
 
 
@@ -283,8 +285,8 @@ class SaleRepository(SaleStore):
 
     def _with_lines(self, row: RowMapping) -> Sale:
         lines = [SaleLine.model_validate(dict(line)) for line in self._connection.execute(text(
-            f"SELECT {_SALE_LINE} FROM public.sale_lines WHERE sale_id = :id "
-            "ORDER BY created_at, id"
+            f"SELECT {_SALE_LINE} FROM public.sale_lines "
+            "WHERE sale_id = :id AND removed_at IS NULL ORDER BY created_at, id"
         ), {"id": row["id"]}).mappings()]
         return Sale.model_validate({
             **row, "lines": lines, "total_pence": sum(line.line_total_pence for line in lines),
@@ -350,7 +352,8 @@ class SaleRepository(SaleStore):
             raise SaleClosedError(sale_id)
         if status == "open":
             lines = self._connection.execute(text("""
-                SELECT sku, units FROM public.sale_lines WHERE sale_id = :id
+                SELECT sku, units FROM public.sale_lines
+                WHERE sale_id = :id AND removed_at IS NULL
                 ORDER BY sku, created_at, id
             """), {"id": sale_id}).all()
             if not lines:
@@ -362,6 +365,44 @@ class SaleRepository(SaleStore):
                     payment_method = :method
                 WHERE id = :id
             """), {"id": sale_id, "method": payment_method})
+        return self.get(sale_id)
+
+    @override
+    def remove_line(self, sale_id: UUID, line_id: UUID) -> Sale | None:
+        status = self._connection.execute(text(
+            "SELECT status FROM public.sales WHERE id = :id FOR SHARE"
+        ), {"id": sale_id}).scalar_one_or_none()
+        if status is None:
+            return None
+        params = {"sale": sale_id, "line": line_id}
+        removed = self._connection.execute(text(
+            "SELECT removed_at IS NOT NULL FROM public.sale_lines "
+            "WHERE sale_id = :sale AND id = :line"
+        ), params).scalar_one_or_none()
+        if removed is None:
+            raise UnknownSaleLineError(line_id)
+        if not removed:
+            if status != "open":
+                raise SaleClosedError(sale_id)
+            self._connection.execute(text(
+                "UPDATE public.sale_lines SET removed_at = now() "
+                "WHERE sale_id = :sale AND id = :line AND removed_at IS NULL"
+            ), params)
+        return self.get(sale_id)
+
+    @override
+    def cancel(self, sale_id: UUID) -> Sale | None:
+        status = self._connection.execute(text(
+            "SELECT status FROM public.sales WHERE id = :id FOR UPDATE"
+        ), {"id": sale_id}).scalar_one_or_none()
+        if status is None:
+            return None
+        if status == "completed":
+            raise SaleCompletedError(sale_id)
+        if status == "open":
+            self._connection.execute(text(
+                "UPDATE public.sales SET status = 'cancelled', closed_at = now() WHERE id = :id"
+            ), {"id": sale_id})
         return self.get(sale_id)
 
     def _take_out(self, sale_id: UUID, sku: str, units: int) -> None:

@@ -206,6 +206,19 @@ class SaleStore(ABC):
         the sale doesn't exist; raises SaleClosedError if it was cancelled and EmptySaleError
         if it has no lines."""
 
+    @abstractmethod
+    def remove_line(self, sale_id: UUID, line_id: UUID) -> Sale | None:
+        """Mark the line removed and return the sale without it. Removing a removed line
+        returns the sale and writes nothing. Returns None if the sale doesn't exist; raises
+        UnknownSaleLineError if the sale has no such line and SaleClosedError if the sale is
+        no longer open."""
+
+    @abstractmethod
+    def cancel(self, sale_id: UUID) -> Sale | None:
+        """Mark an open sale cancelled. Cancelling a cancelled sale returns it unchanged.
+        Returns None if the sale doesn't exist; raises SaleCompletedError if it was
+        completed."""
+
 
 class SaleServiceInterface(ABC):
     """Till sales: a basket of scanned items, completed with a payment method."""
@@ -229,3 +242,14 @@ class SaleServiceInterface(ABC):
     def complete(self, sale_id: UUID, payment_method: PaymentMethod) -> Sale:
         """See SaleStore.complete. Raises UnknownSaleError, SaleClosedError or
         EmptySaleError."""
+
+    @abstractmethod
+    def remove_line(self, sale_id: UUID, line_id: UUID) -> Sale:
+        """Drop a line from an open sale's basket and total; stock is untouched. See
+        SaleStore.remove_line. Raises UnknownSaleError, UnknownSaleLineError or
+        SaleClosedError."""
+
+    @abstractmethod
+    def cancel(self, sale_id: UUID) -> Sale:
+        """Cancel an open sale; stock is untouched. A retry returns the same sale. Raises
+        UnknownSaleError or SaleCompletedError."""
