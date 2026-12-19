@@ -6,17 +6,23 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import Response
 
-from app.modules.catalogue.service import NewProduct, Product, ProductChanges, ScannedProduct
-from app.modules.stock.service import (
-    Delivery,
+# Catalogue types come through the catalogue's public service module (import-linter contract).
+from app.modules.catalogue.service import (
     DuplicateSKUError,
-    InsufficientStockError,
-    ProductNotFoundError,
-    ProductServiceInterface,
+    NewProduct,
+    Product,
+    ProductChanges,
+    ScannedProduct,
     ShopRequiredError,
+    UnknownBarcodeError,
+)
+from app.modules.catalogue.service import UnknownProductError as ProductNotFoundError
+from app.modules.stock.interfaces import ProductServiceInterface
+from app.modules.stock.models import (
+    Delivery,
+    InsufficientStockError,
     StockAdjustment,
     StockMovement,
-    UnknownBarcodeError,
 )
 
 

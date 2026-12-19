@@ -6,11 +6,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Response, status
 
-from app.modules.catalogue.service import (
+from app.modules.catalogue.interfaces import BarcodeServiceInterface, ImportServiceInterface
+from app.modules.catalogue.models import (
     Barcode,
     BarcodeInUseError,
-    BarcodeServiceInterface,
-    ImportServiceInterface,
     InvalidImportError,
     ProductImport,
     ShopRequiredError,
