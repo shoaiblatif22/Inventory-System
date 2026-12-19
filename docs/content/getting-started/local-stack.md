@@ -96,6 +96,27 @@ For the dev container, run **Dev Containers: Rebuild Container** from the VS Cod
 palette after `.devcontainer/` changes, or **Dev Containers: Rebuild Without Cache** to also
 fetch the newest `python:3.14-slim-trixie` and reinstall everything into `.venv`.
 
+## Troubleshooting
+
+**`postgres` exits with code 1 and the log says `init.sql: error: could not read from input
+file: Is a directory`.** Compose was run inside an older dev container. The dev container
+uses the host's Docker daemon, so `./app/database/init.sql` and the Flyway folders were looked
+up on the host at the container's path, which does not exist there, and Docker mounted empty
+directories instead. The dev container now mounts the repository at the same path as on the
+host. Run **Dev Containers: Rebuild Container**, then start again from an empty volume:
+
+```sh
+docker compose down --volumes --remove-orphans
+docker compose up --build -d --wait
+```
+
+**`Found orphan containers` (`worker`, `migrate`, `rabbitmq`).** Those services were removed
+from `compose.yaml`. Add `--remove-orphans` to `docker compose down` or `up` once to delete
+them.
+
+**`catalogue` or `stock` database does not exist.** The volume predates the split into module
+databases, so `init.sql` never ran on it. Run `docker compose down --volumes` and start again.
+
 ## Stopping
 
 Use `docker compose down` to stop the stack and keep the PostgreSQL volume.
