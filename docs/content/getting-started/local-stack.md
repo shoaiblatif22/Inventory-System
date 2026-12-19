@@ -74,6 +74,28 @@ show the demo data without any header. That setting only works with
 Run the script again at any time to reset the demo shop. Other shops are left
 alone.
 
+## Rebuild with the latest images
+
+`docker compose up` rebuilds the API image every time, but from Docker's cache and from the
+base images you already have. It does not fetch newer `python:3.13-slim`, `postgres:18` or
+`flyway/flyway:11` images. To bring everything up to date, for example after a base image
+security fix or when the stack behaves differently from CI:
+
+```sh
+docker compose down
+docker compose pull --ignore-buildable    # newest postgres:18 and flyway/flyway:11
+docker compose build --pull --no-cache    # newest python:3.13-slim, API rebuilt from scratch
+docker compose up --wait --wait-timeout 120
+```
+
+Your data survives this. If a pull request changed the baseline migrations or `init.sql`, run
+`docker compose down --volumes` instead of `docker compose down` so PostgreSQL starts from an
+empty volume, then load the [demo data](#demo-data-for-manual-testing) again.
+
+For the dev container, run **Dev Containers: Rebuild Container** from the VS Code command
+palette after `.devcontainer/` changes, or **Dev Containers: Rebuild Without Cache** to also
+fetch the newest `python:3.14-slim-trixie` and reinstall everything into `.venv`.
+
 ## Stopping
 
 Use `docker compose down` to stop the stack and keep the PostgreSQL volume.
