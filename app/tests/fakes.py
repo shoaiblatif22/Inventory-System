@@ -5,15 +5,17 @@ from uuid import UUID, uuid4
 from app.modules.catalogue.service import (
     Barcode,
     BarcodeService,
+    BarcodeStore,
     Product,
     ProductCatalogue,
     ProductChanges,
+    ProductStore,
     ScannedProduct,
 )
-from app.modules.stock.service import ProductService
+from app.modules.stock.service import ProductService, StockStore
 
 
-class InMemoryProductStore:
+class InMemoryProductStore(ProductStore):
     """Catalogue products. Quantities are the stock store's, so they are not kept here."""
 
     def __init__(self, shop: UUID | None = None) -> None:
@@ -57,7 +59,7 @@ class InMemoryProductStore:
         return self._products.pop(sku, None) is not None
 
 
-class InMemoryStockStore:
+class InMemoryStockStore(StockStore):
     def __init__(self) -> None:
         self.levels: dict[str, int] = {}
 
@@ -75,7 +77,7 @@ class InMemoryStockStore:
         return sku in self.levels
 
 
-class InMemoryBarcodeStore:
+class InMemoryBarcodeStore(BarcodeStore):
     def __init__(self, products: InMemoryProductStore) -> None:
         self._products = products
         self._ids: dict[UUID, str] = {}

@@ -2,11 +2,12 @@
 
 import json
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, override
 from uuid import UUID
 
 from sqlalchemy import Connection, text
 
+from app.modules.catalogue.interfaces import BarcodeStore, ImportStore, ProductStore
 from app.modules.catalogue.models import (
     Barcode,
     BarcodeKind,
@@ -38,15 +39,17 @@ def _current_shop(connection: Connection) -> UUID | None:
     return shop
 
 
-class ProductRepository:
-    """Implements the catalogue ProductStore on PostgreSQL."""
+class ProductRepository(ProductStore):
+    """Implements ProductStore on PostgreSQL."""
 
     def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
+    @override
     def current_shop(self) -> UUID | None:
         return _current_shop(self._connection)
 
+    @override
     def create(self, shop: UUID, product: Product) -> Product | None:
         row = self._connection.execute(text(f"""
             INSERT INTO public.products
@@ -58,6 +61,7 @@ class ProductRepository:
         """), {"shop": shop, **product.model_dump(mode="json")}).one_or_none()
         return None if row is None else _product(row)
 
+    @override
     def list_all(
         self, *, sku: str | None = None, archived: bool | None = None,
         limit: int = 50, offset: int = 0, search: str | None = None,
@@ -74,12 +78,14 @@ class ProductRepository:
             "sku": sku, "archived": archived, "search": search, "limit": limit, "offset": offset,
         })]
 
+    @override
     def get(self, sku: str) -> Product | None:
         row = self._connection.execute(text(f"""
             SELECT {_PRODUCT_COLUMNS} FROM public.products WHERE sku = :sku
         """), {"sku": sku}).one_or_none()
         return None if row is None else _product(row)
 
+    @override
     def update(self, sku: str, changes: ProductChanges) -> Product | None:
         row = self._connection.execute(text(f"""
             UPDATE public.products SET
@@ -97,6 +103,7 @@ class ProductRepository:
         """), {"sku": sku, **changes.model_dump(mode="json")}).one_or_none()
         return None if row is None else _product(row)
 
+    @override
     def delete(self, sku: str) -> bool:
         row = self._connection.execute(
             text("DELETE FROM public.products WHERE sku = :sku RETURNING sku"), {"sku": sku},
@@ -104,18 +111,20 @@ class ProductRepository:
         return row is not None
 
 
-class BarcodeRepository:
-    """Implements the catalogue BarcodeStore on PostgreSQL."""
+class BarcodeRepository(BarcodeStore):
+    """Implements BarcodeStore on PostgreSQL."""
 
     def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
+    @override
     def product_id(self, sku: str) -> UUID | None:
         product_id: UUID | None = self._connection.execute(
             text("SELECT id FROM public.products WHERE sku = :sku"), {"sku": sku},
         ).scalar_one_or_none()
         return product_id
 
+    @override
     def add(self, product_id: UUID, barcode: Barcode) -> bool:
         row = self._connection.execute(text("""
             INSERT INTO public.product_identifiers
@@ -127,6 +136,7 @@ class BarcodeRepository:
         """), {"product_id": product_id, **barcode.model_dump(mode="json")}).first()
         return row is not None
 
+    @override
     def owner_name(self, value: str) -> str | None:
         name: str | None = self._connection.execute(text("""
             SELECT p.name FROM public.product_identifiers i
@@ -135,6 +145,7 @@ class BarcodeRepository:
         """), {"value": value}).scalar_one_or_none()
         return name
 
+    @override
     def list_for(self, product_id: UUID) -> list[Barcode]:
         rows = self._connection.execute(text("""
             SELECT value, kind, units_per_scan FROM public.product_identifiers
@@ -142,6 +153,7 @@ class BarcodeRepository:
         """), {"product_id": product_id})
         return [Barcode(value=r[0], kind=BarcodeKind(r[1]), units_per_scan=r[2]) for r in rows]
 
+    @override
     def remove(self, product_id: UUID, value: str) -> bool:
         row = self._connection.execute(text("""
             DELETE FROM public.product_identifiers
@@ -149,6 +161,7 @@ class BarcodeRepository:
         """), {"product_id": product_id, "value": value}).first()
         return row is not None
 
+    @override
     def lookup(self, value: str) -> ScannedProduct | None:
         """One index lookup on (organisation_id, value) and one on the product key."""
         row = self._connection.execute(text("""
@@ -163,15 +176,17 @@ class BarcodeRepository:
         return ScannedProduct(barcode=row[0], units_per_scan=row[1], product=_product(row[2:]))
 
 
-class ImportRepository:
-    """Implements the catalogue ImportStore on PostgreSQL."""
+class ImportRepository(ImportStore):
+    """Implements ImportStore on PostgreSQL."""
 
     def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
+    @override
     def current_shop(self) -> UUID | None:
         return _current_shop(self._connection)
 
+    @override
     def save(self, result: ProductImport) -> ProductImport:
         row = self._connection.execute(text(f"""
             INSERT INTO public.product_imports
@@ -185,12 +200,14 @@ class ImportRepository:
         }).mappings().one()
         return ProductImport.model_validate(dict(row))
 
+    @override
     def get(self, import_id: UUID) -> ProductImport | None:
         row = self._connection.execute(text(f"""
             SELECT {_IMPORT_COLUMNS} FROM public.product_imports WHERE id = :id
         """), {"id": import_id}).mappings().one_or_none()
         return None if row is None else ProductImport.model_validate(dict(row))
 
+    @override
     def barcode_owner(self, barcode: str) -> str | None:
         sku: str | None = self._connection.execute(text("""
             SELECT p.sku FROM public.product_identifiers i
@@ -199,6 +216,7 @@ class ImportRepository:
         """), {"value": barcode}).scalar_one_or_none()
         return sku
 
+    @override
     def upsert(self, product: NewProduct) -> UpsertResult:
         # xmax = 0 only on a freshly inserted row; no row back means nothing changed.
         inserted: bool | None = self._connection.execute(text("""
@@ -215,6 +233,7 @@ class ImportRepository:
             return UpsertResult.UNCHANGED
         return UpsertResult.CREATED if inserted else UpsertResult.UPDATED
 
+    @override
     def add_barcode(self, sku: str, barcode: str) -> None:
         self._connection.execute(text("""
             INSERT INTO public.product_identifiers (organisation_id, value, product_id, kind)

@@ -11,17 +11,17 @@ from app.modules.stock.service import (
     DuplicateSKUError,
     InsufficientStockError,
     ProductNotFoundError,
-    ProductService,
+    ProductServiceInterface,
     ShopRequiredError,
     StockAdjustment,
     UnknownBarcodeError,
 )
 
 
-def create_router(get_service: Callable[..., ProductService]) -> APIRouter:
+def create_router(get_service: Callable[..., ProductServiceInterface]) -> APIRouter:
     """Product routes, given a FastAPI dependency that provides the service per request."""
     router = APIRouter()
-    Service = Annotated[ProductService, Depends(get_service)]
+    Service = Annotated[ProductServiceInterface, Depends(get_service)]
 
     @router.post(
         "/products", status_code=status.HTTP_201_CREATED, response_model=Product,

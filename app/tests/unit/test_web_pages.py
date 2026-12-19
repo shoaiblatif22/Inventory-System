@@ -9,10 +9,12 @@ from fastapi.testclient import TestClient
 from app.modules.catalogue.service import (
     BarcodeService,
     ImportService,
+    ImportStore,
     NewProduct,
     Product,
     ProductImport,
     RejectedRow,
+    UpsertResult,
     VatRate,
 )
 from app.tests.fakes import (
@@ -24,7 +26,7 @@ from app.tests.fakes import (
 from ui import controller
 
 
-class InMemoryImportStore:
+class InMemoryImportStore(ImportStore):
     def __init__(self) -> None:
         self.imports: dict[UUID, ProductImport] = {}
 
@@ -39,8 +41,8 @@ class InMemoryImportStore:
     def barcode_owner(self, barcode: str) -> str | None:
         return None
 
-    def upsert(self, product: NewProduct) -> str:
-        return "created"
+    def upsert(self, product: NewProduct) -> UpsertResult:
+        return UpsertResult.CREATED
 
     def add_barcode(self, sku: str, barcode: str) -> None:
         pass
@@ -67,7 +69,7 @@ def client(stores):
     api = FastAPI()
     api.include_router(controller.create_router(
         lambda: product_service(products, stock, barcodes), lambda: BarcodeService(barcodes),
-        lambda: ImportService(imports),  # type: ignore[arg-type]
+        lambda: ImportService(imports),
     ))
     api.mount("/static", controller.static_files, name="static")
     return TestClient(api, follow_redirects=False)

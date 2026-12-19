@@ -20,7 +20,11 @@ Inside `app/`:
 - `modules/<feature>/`: one package per feature, added when the feature is built.
   `controller.py` holds HTTP endpoints only, `service.py` holds business rules (no FastAPI
   or SQL types), and `repository.py` holds database access, passed into the service.
-  Calls go controller -> service -> repository. Each module has its own database. Today:
+  Calls go controller -> service -> repository. `interfaces.py` holds the abstract classes
+  (`abc.ABC` with `@abstractmethod`) that each layer depends on: controllers take a service
+  interface, services take store interfaces, and the concrete services and repositories
+  override every abstract method (marked `@override`). Only `__main__.py` names the concrete
+  classes (Dependency Inversion Principle). Each module has its own database. Today:
   `catalogue` (products, barcodes and CSV imports, in the `catalogue` database) and `stock`
   (stock levels in the `stock` database, and the product endpoints, which combine both).
 - `database/`: `db.py` (the shop-scoped transaction for each module database, used by every

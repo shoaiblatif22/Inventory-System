@@ -1,20 +1,26 @@
 """Stock levels in the stock database, within the caller's shop-scoped (RLS) transaction."""
 
+from typing import override
+
 from sqlalchemy import Connection, text
 
+from app.modules.stock.interfaces import StockStore
 
-class StockRepository:
-    """Implements the stock service's StockStore on PostgreSQL."""
+
+class StockRepository(StockStore):
+    """Implements StockStore on PostgreSQL."""
 
     def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
+    @override
     def quantities(self, skus: list[str]) -> dict[str, int]:
         rows = self._connection.execute(text("""
             SELECT sku, quantity_on_hand FROM public.stock_levels WHERE sku = ANY(:skus)
         """), {"skus": skus})
         return {sku: quantity for sku, quantity in rows}
 
+    @override
     def adjust(self, sku: str, delta: int) -> int | None:
         quantity: int | None = self._connection.execute(text("""
             UPDATE public.stock_levels
@@ -34,6 +40,7 @@ class StockRepository:
         """), {"sku": sku, "delta": delta}).scalar_one()
         return added
 
+    @override
     def has_record(self, sku: str) -> bool:
         found: bool = self._connection.execute(text("""
             SELECT EXISTS (SELECT 1 FROM public.stock_levels WHERE sku = :sku)
