@@ -2,6 +2,11 @@
   "name": "Inventory System",
   "build": { "dockerfile": "Dockerfile" },
   "remoteUser": "vscode",
+  // Compose talks to the host's Docker daemon, which resolves bind mounts such as
+  // ./app/database/init.sql against host paths. Mounting the repository at the same path as on
+  // the host makes those mounts work from inside the container too.
+  "workspaceMount": "source=${localWorkspaceFolder},target=${localWorkspaceFolder},type=bind",
+  "workspaceFolder": "${localWorkspaceFolder}",
   "features": {
     "ghcr.io/devcontainers/features/docker-outside-of-docker:1": { "moby": false }
   },
