@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from app.modules.catalogue.service import Barcode, ProductChanges, VatRate
+from app.modules.catalogue.models import Barcode, ProductChanges, VatRate
 
 
 class ProductForm(BaseModel):
