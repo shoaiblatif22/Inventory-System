@@ -30,6 +30,7 @@ erDiagram
         integer units
         integer unit_price_pence "as charged"
         text vat_rate "as charged"
+        timestamptz removed_at "set when the cashier removes it; kept for the record"
     }
     SALES {
         uuid id PK

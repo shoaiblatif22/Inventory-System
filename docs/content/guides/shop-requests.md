@@ -111,6 +111,13 @@ VAT, so each line's VAT is its total × rate ÷ (1 + rate), rounded half up to t
 rate's VAT is the sum of its lines. Completing a completed sale again returns the same result
 and writes nothing. A cancelled sale, or one with no lines, returns `409`.
 
+`DELETE /sales/{id}/lines/{line_id}` removes a mis-scanned line from an open sale and returns
+the sale without it, so the total drops. The line is kept in the database, marked removed.
+`POST /sales/{id}/cancel` cancels an open sale. Neither touches stock, because an open sale
+hasn't taken anything out. Both are safe to retry: removing a removed line or cancelling a
+cancelled sale returns the same sale. A completed sale can't be cancelled (`409`), and lines
+can't be removed once a sale is closed.
+
 ## Barcodes
 
 A product can have any number of barcodes. `POST /products/{sku}/barcodes`

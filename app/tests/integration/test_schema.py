@@ -32,7 +32,7 @@ def rls_tables(conn):
 def test_migrations_install_each_modules_tables_in_its_own_database(migrated_dbs):
     versions = {
         "catalogue": [("1", True)],
-        "stock": [(str(version), True) for version in range(1, 9)],
+        "stock": [(str(version), True) for version in range(1, 10)],
     }
     for module, url in migrated_dbs.items():
         with connect(url) as conn:

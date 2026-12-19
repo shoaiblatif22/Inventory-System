@@ -282,7 +282,18 @@ class SaleService(SaleServiceInterface):
 
     @override
     def complete(self, sale_id: UUID, payment_method: PaymentMethod) -> Sale:
-        sale = self._sales.complete(sale_id, payment_method)
+        return self._found(sale_id, self._sales.complete(sale_id, payment_method))
+
+    @override
+    def remove_line(self, sale_id: UUID, line_id: UUID) -> Sale:
+        return self._found(sale_id, self._sales.remove_line(sale_id, line_id))
+
+    @override
+    def cancel(self, sale_id: UUID) -> Sale:
+        return self._found(sale_id, self._sales.cancel(sale_id))
+
+    @staticmethod
+    def _found(sale_id: UUID, sale: Sale | None) -> Sale:
         if sale is None:
             raise UnknownSaleError(sale_id)
         return sale
