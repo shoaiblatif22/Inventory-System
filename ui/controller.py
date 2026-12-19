@@ -68,9 +68,9 @@ def create_router(
 ) -> APIRouter:
     """Page routes, given FastAPI dependencies that provide each service per request."""
     router = APIRouter(include_in_schema=False)
-    Products = Annotated[ProductServiceInterface, Depends(get_products)]
-    Barcodes = Annotated[BarcodeServiceInterface, Depends(get_barcodes)]
-    Imports = Annotated[ImportServiceInterface, Depends(get_imports)]
+    ProductServiceDep = Annotated[ProductServiceInterface, Depends(get_products)]
+    BarcodeServiceDep = Annotated[BarcodeServiceInterface, Depends(get_barcodes)]
+    ImportServiceDep = Annotated[ImportServiceInterface, Depends(get_imports)]
 
     def page(
         request: Request, name: str, code: int = status.HTTP_200_OK, **context: Any,
@@ -79,16 +79,16 @@ def create_router(
         return templates.TemplateResponse(request, name, context, status_code=code)
 
     def product_page(
-        request: Request, sku: str, products: ProductServiceInterface, barcodes: BarcodeServiceInterface,
+        request: Request, sku: str, product_service: ProductServiceInterface, barcode_service: BarcodeServiceInterface,
         code: int = status.HTTP_200_OK, **context: Any,
     ) -> HTMLResponse:
         try:
-            product = products.get(sku)
+            product = product_service.get(sku)
         except ProductNotFoundError:
             return page(request, "not_found.html", status.HTTP_404_NOT_FOUND, what="product")
         return page(
             request, "product.html", code,
-            product=product, barcodes=barcodes.list_for(sku), **context,
+            product=product, barcodes=barcode_service.list_for(sku), **context,
         )
 
     @router.get("/")
@@ -97,24 +97,24 @@ def create_router(
 
     @router.get("/back-office/products")
     def products_page(
-        request: Request, products: Products,
+        request: Request, product_service: ProductServiceDep,
         q: Annotated[str, Query(max_length=100)] = "",
         show: Filter = "active",
         add: str = "",
     ) -> HTMLResponse:
         archived = {"active": False, "archived": True, "all": None}[show]
-        rows = products.list_all(archived=archived, search=q.strip(), limit=200)
+        rows = product_service.list_all(archived=archived, search=q.strip(), limit=200)
         return page(request, "products.html", rows=rows, q=q, show=show, adding=add)
 
     @router.get("/back-office/products/{sku}")
     def product_detail(
-        request: Request, sku: str, products: Products, barcodes: Barcodes,
+        request: Request, sku: str, product_service: ProductServiceDep, barcode_service: BarcodeServiceDep,
     ) -> HTMLResponse:
-        return product_page(request, sku, products, barcodes)
+        return product_page(request, sku, product_service, barcode_service)
 
     @router.post("/back-office/products/{sku}")
     def save_product(
-        request: Request, sku: str, products: Products, barcodes: Barcodes,
+        request: Request, sku: str, product_service: ProductServiceDep, barcode_service: BarcodeServiceDep,
         name: Annotated[str, Form()] = "",
         price: Annotated[str, Form()] = "",
         vat_rate: Annotated[str, Form()] = "",
@@ -125,18 +125,18 @@ def create_router(
             ).changes()
         except ValidationError as error:
             return product_page(
-                request, sku, products, barcodes, status.HTTP_422_UNPROCESSABLE_CONTENT,
+                request, sku, product_service, barcode_service, status.HTTP_422_UNPROCESSABLE_CONTENT,
                 errors=field_errors(error), form={"name": name, "price": price, "vat_rate": vat_rate},
             )
         try:
-            products.update(sku, changes)
+            product_service.update(sku, changes)
         except ProductNotFoundError:
             return page(request, "not_found.html", status.HTTP_404_NOT_FOUND, what="product")
         return _redirect(_product_path(sku), "Changes saved.")
 
     @router.post("/back-office/products/{sku}/stock")
     def add_stock(
-        request: Request, sku: str, products: Products, barcodes: Barcodes,
+        request: Request, sku: str, product_service: ProductServiceDep, barcode_service: BarcodeServiceDep,
         quantity: Annotated[str, Form()] = "",
         return_to: Annotated[ReturnTo, Form()] = "list",
     ) -> Response:
@@ -145,12 +145,12 @@ def create_router(
         except ValidationError as error:
             if return_to == "detail":
                 return product_page(
-                    request, sku, products, barcodes, status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    request, sku, product_service, barcode_service, status.HTTP_422_UNPROCESSABLE_CONTENT,
                     errors=field_errors(error),
                 )
             return _redirect("/back-office/products", field_errors(error)["quantity"], add=sku)
         try:
-            product = products.adjust_stock(sku, units, "receipt")
+            product = product_service.adjust_stock(sku, units, "receipt")
         except ProductNotFoundError:
             return page(request, "not_found.html", status.HTTP_404_NOT_FOUND, what="product")
         message = f"Added {units} to {product.name}. Stock is now {product.quantity}."
@@ -160,13 +160,13 @@ def create_router(
 
     @router.post("/back-office/products/{sku}/archive")
     def archive_product(
-        request: Request, sku: str, products: Products,
+        request: Request, sku: str, product_service: ProductServiceDep,
         archived: Annotated[bool, Form()],
         return_to: Annotated[ReturnTo, Form()] = "list",
     ) -> Response:
         """Archive or restore. Archiving always keeps the product, so it can be restored."""
         try:
-            product = products.update(sku, ProductChanges(archived=archived))
+            product = product_service.update(sku, ProductChanges(archived=archived))
         except ProductNotFoundError:
             return page(request, "not_found.html", status.HTTP_404_NOT_FOUND, what="product")
         message = f"{product.name} {'archived' if archived else 'restored'}."
@@ -176,12 +176,12 @@ def create_router(
 
     @router.post("/back-office/products/{sku}/barcodes")
     def add_barcode(
-        request: Request, sku: str, products: Products, barcodes: Barcodes,
+        request: Request, sku: str, product_service: ProductServiceDep, barcode_service: BarcodeServiceDep,
         value: Annotated[str, Form()] = "",
     ) -> Response:
         try:
             barcode = BarcodeForm.model_validate({"value": value}).barcode()
-            barcodes.add(sku, barcode)
+            barcode_service.add(sku, barcode)
         except ValidationError as error:
             errors = field_errors(error)
         except BarcodeInUseError as error:
@@ -191,14 +191,14 @@ def create_router(
         else:
             return _redirect(_product_path(sku), f"Barcode {barcode.value} added.")
         return product_page(
-            request, sku, products, barcodes, status.HTTP_422_UNPROCESSABLE_CONTENT,
+            request, sku, product_service, barcode_service, status.HTTP_422_UNPROCESSABLE_CONTENT,
             errors=errors, barcode_value=value,
         )
 
     @router.post("/back-office/products/{sku}/barcodes/{value}/remove")
-    def remove_barcode(request: Request, sku: str, value: str, barcodes: Barcodes) -> Response:
+    def remove_barcode(request: Request, sku: str, value: str, barcode_service: BarcodeServiceDep) -> Response:
         try:
-            barcodes.remove(sku, value)
+            barcode_service.remove(sku, value)
         except (UnknownProductError, UnknownBarcodeError):
             return page(request, "not_found.html", status.HTTP_404_NOT_FOUND, what="barcode")
         return _redirect(_product_path(sku), f"Barcode {value} removed.")
@@ -209,7 +209,7 @@ def create_router(
 
     @router.post("/back-office/imports")
     def start_import(
-        request: Request, imports: Imports, file: Annotated[UploadFile, File()],
+        request: Request, import_service: ImportServiceDep, file: Annotated[UploadFile, File()],
     ) -> Response:
         data = file.file.read(MAX_IMPORT_BYTES + 1)
         error = ""
@@ -219,7 +219,7 @@ def create_router(
             error = "That file is larger than 5 MB."
         else:
             try:
-                finished = imports.run(data.decode("utf-8-sig"))
+                finished = import_service.run(data.decode("utf-8-sig"))
             except UnicodeDecodeError:
                 error = "That file isn't UTF-8 text. Save it as CSV UTF-8 and try again."
             except InvalidImportError as exc:
@@ -231,9 +231,9 @@ def create_router(
         return page(request, "import_new.html", status.HTTP_422_UNPROCESSABLE_CONTENT, error=error)
 
     @router.get("/back-office/imports/{import_id}")
-    def import_result(request: Request, import_id: UUID, imports: Imports) -> HTMLResponse:
+    def import_result(request: Request, import_id: UUID, import_service: ImportServiceDep) -> HTMLResponse:
         try:
-            result = imports.get(import_id)
+            result = import_service.get(import_id)
         except UnknownImportError:
             return page(request, "not_found.html", status.HTTP_404_NOT_FOUND, what="import")
         return page(request, "import_result.html", result=result)
