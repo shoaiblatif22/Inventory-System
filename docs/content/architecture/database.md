@@ -22,6 +22,25 @@ erDiagram
         text sku PK "matches products.sku in the catalogue database"
         integer quantity_on_hand "never below zero"
     }
+    STOCK_TAKES ||--o{ STOCK_TAKE_COUNTS : counts
+    STOCK_TAKE_COUNTS ||--o{ STOCK_TAKE_SCANS : "added by"
+    STOCK_TAKES {
+        uuid id PK
+        text status "open, completed or cancelled; one open per shop"
+        timestamptz started_at
+        timestamptz ended_at
+    }
+    STOCK_TAKE_COUNTS {
+        uuid stock_take_id PK
+        text sku PK
+        integer counted
+    }
+    STOCK_TAKE_SCANS {
+        uuid stock_take_id PK
+        uuid scan_id PK "client-generated, so a retry counts once"
+        integer units
+        integer counted "running total returned to the screen"
+    }
     STOCK_MOVEMENTS {
         bigint id PK
         text sku FK
@@ -35,7 +54,7 @@ erDiagram
 | Database | Module | Tables |
 | --- | --- | --- |
 | `catalogue` | `app/modules/catalogue` | `organisations`, `products`, `product_identifiers` (barcodes), `product_imports` |
-| `stock` | `app/modules/stock` | `stock_levels`, `stock_movements` (append-only history) |
+| `stock` | `app/modules/stock` | `stock_levels`, `stock_movements` (append-only history), `stock_takes`, `stock_take_counts`, `stock_take_scans` |
 
 The API reads `CATALOGUE_DATABASE_URL` and `STOCK_DATABASE_URL`. There are no foreign keys or
 transactions across databases: stock rows are keyed by shop and SKU, and a product with no

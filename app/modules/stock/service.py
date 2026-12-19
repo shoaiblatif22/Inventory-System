@@ -3,6 +3,7 @@ quantities from the stock database. This module is the only writer of stock: oth
 change it through ProductServiceInterface.adjust_stock."""
 
 from typing import override
+from uuid import UUID
 
 from app.modules.catalogue.service import (
     BarcodeServiceInterface,
@@ -16,13 +17,24 @@ from app.modules.catalogue.service import (
     UnknownBarcodeError,
 )
 from app.modules.catalogue.service import UnknownProductError as ProductNotFoundError
-from app.modules.stock.interfaces import ProductServiceInterface, StockStore
+from app.modules.stock.interfaces import (
+    ProductServiceInterface,
+    StockStore,
+    StockTakeServiceInterface,
+    StockTakeStore,
+)
 from app.modules.stock.models import (
     Delivery,
     InsufficientStockError,
     MovementKind,
+    ScanResult,
     StockAdjustment,
     StockMovement,
+    StockTake,
+    StockTakeClosedError,
+    StockTakeOpenError,
+    StockTakeScan,
+    UnknownStockTakeError,
 )
 
 __all__ = [
@@ -37,6 +49,9 @@ __all__ = [
     "StockAdjustment",
     "StockMovement",
     "StockStore",
+    "StockTakeService",
+    "StockTakeServiceInterface",
+    "StockTakeStore",
     "UnknownBarcodeError",
 ]
 
@@ -115,3 +130,46 @@ class ProductService(ProductServiceInterface):
             return self.update(sku, ProductChanges(archived=True))
         self._catalogue.delete(sku)
         return None
+
+
+class StockTakeService(StockTakeServiceInterface):
+    """Implements StockTakeServiceInterface. Barcodes are resolved in the catalogue first,
+    then the count is written to the stock database."""
+
+    def __init__(self, barcodes: BarcodeServiceInterface, stock_takes: StockTakeStore) -> None:
+        self._barcodes = barcodes
+        self._stock_takes = stock_takes
+
+    @override
+    def start(self) -> StockTake:
+        if not self._stock_takes.has_shop():
+            raise ShopRequiredError
+        started = self._stock_takes.start()
+        if isinstance(started, UUID):
+            raise StockTakeOpenError(started)
+        return started
+
+    @override
+    def get(self, stock_take_id: UUID) -> StockTake:
+        stock_take = self._stock_takes.get(stock_take_id)
+        if stock_take is None:
+            raise UnknownStockTakeError(stock_take_id)
+        return stock_take
+
+    @override
+    def cancel(self, stock_take_id: UUID) -> StockTake:
+        cancelled = self._stock_takes.cancel(stock_take_id)
+        if cancelled is None:
+            self.get(stock_take_id)  # 404 if it doesn't exist
+            raise StockTakeClosedError(stock_take_id)
+        return cancelled
+
+    @override
+    def scan(self, stock_take_id: UUID, scan: StockTakeScan) -> ScanResult:
+        scanned = self._barcodes.lookup(scan.barcode)
+        result = self._stock_takes.scan(
+            stock_take_id, scan.scan_id, scanned.product.sku, scanned.units_per_scan,
+        )
+        if result is None:
+            raise UnknownStockTakeError(stock_take_id)
+        return result

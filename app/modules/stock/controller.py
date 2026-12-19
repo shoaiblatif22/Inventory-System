@@ -1,7 +1,8 @@
 """Product and stock HTTP endpoints. Translates service errors into HTTP responses."""
 
 from collections.abc import Callable
-from typing import Annotated
+from typing import Annotated, Any
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import Response
@@ -16,12 +17,18 @@ from app.modules.catalogue.models import (
     UnknownBarcodeError,
 )
 from app.modules.catalogue.models import UnknownProductError as ProductNotFoundError
-from app.modules.stock.interfaces import ProductServiceInterface
+from app.modules.stock.interfaces import ProductServiceInterface, StockTakeServiceInterface
 from app.modules.stock.models import (
     Delivery,
     InsufficientStockError,
+    ScanResult,
     StockAdjustment,
     StockMovement,
+    StockTake,
+    StockTakeClosedError,
+    StockTakeOpenError,
+    StockTakeScan,
+    UnknownStockTakeError,
 )
 
 
@@ -141,5 +148,93 @@ def create_router(get_service: Callable[..., ProductServiceInterface]) -> APIRou
             return product_service.history(sku, limit=limit, offset=offset)
         except ProductNotFoundError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found") from exc
+
+    return router
+
+
+_NO_STOCK_TAKE: dict[int | str, dict[str, Any]] = {
+    404: {"description": "No stock take with this ID in this shop"},
+}
+_CLOSED: dict[int | str, dict[str, Any]] = {
+    409: {"description": "The stock take is already completed or cancelled"},
+}
+
+
+def create_stock_take_router(
+    get_service: Callable[..., StockTakeServiceInterface],
+) -> APIRouter:
+    """Stock take routes, given a FastAPI dependency that provides the service per request."""
+    router = APIRouter(prefix="/stock-takes", tags=["stock takes"])
+    StockTakeServiceDep = Annotated[StockTakeServiceInterface, Depends(get_service)]
+
+    def not_found(exc: Exception) -> HTTPException:
+        return HTTPException(status.HTTP_404_NOT_FOUND, "Stock take not found")
+
+    def closed(exc: Exception) -> HTTPException:
+        return HTTPException(status.HTTP_409_CONFLICT, "Stock take is no longer open")
+
+    @router.post(
+        "", status_code=status.HTTP_201_CREATED, response_model=StockTake,
+        responses={
+            403: {"description": "No shop is available for this request"},
+            409: {"description": "A stock take is already open; `detail.open_stock_take_id`"},
+        },
+    )
+    def start_stock_take(stock_take_service: StockTakeServiceDep) -> StockTake:
+        """Start a stock take. Scans are grouped in it and nothing changes stock until it
+        is completed. A shop can have one open stock take at a time."""
+        try:
+            return stock_take_service.start()
+        except ShopRequiredError as exc:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Shop required") from exc
+        except StockTakeOpenError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, {
+                "message": "A stock take is already open",
+                "open_stock_take_id": str(exc.open_id),
+            }) from exc
+
+    @router.get("/{stock_take_id}", responses=_NO_STOCK_TAKE)
+    def get_stock_take(stock_take_id: UUID, stock_take_service: StockTakeServiceDep) -> StockTake:
+        """The stock take with each product's count so far."""
+        try:
+            return stock_take_service.get(stock_take_id)
+        except UnknownStockTakeError as exc:
+            raise not_found(exc) from exc
+
+    @router.post("/{stock_take_id}/cancel", responses={**_NO_STOCK_TAKE, **_CLOSED})
+    def cancel_stock_take(
+        stock_take_id: UUID, stock_take_service: StockTakeServiceDep,
+    ) -> StockTake:
+        """Cancel an open stock take. Its counts are kept for reference; stock doesn't change."""
+        try:
+            return stock_take_service.cancel(stock_take_id)
+        except UnknownStockTakeError as exc:
+            raise not_found(exc) from exc
+        except StockTakeClosedError as exc:
+            raise closed(exc) from exc
+
+    @router.post(
+        "/{stock_take_id}/scans",
+        responses={
+            404: {"description": "Unknown stock take, or no product in this shop has the "
+                                 "barcode (`Unknown barcode`)"},
+            **_CLOSED,
+        },
+    )
+    def scan_into_stock_take(
+        stock_take_id: UUID, scan: StockTakeScan, stock_take_service: StockTakeServiceDep,
+    ) -> ScanResult:
+        """Add one scan to the product's count: the barcode's `units_per_scan` units.
+
+        Resending the same `scan_id` (a retry) counts once and returns the original result.
+        """
+        try:
+            return stock_take_service.scan(stock_take_id, scan)
+        except UnknownBarcodeError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown barcode") from exc
+        except UnknownStockTakeError as exc:
+            raise not_found(exc) from exc
+        except StockTakeClosedError as exc:
+            raise closed(exc) from exc
 
     return router

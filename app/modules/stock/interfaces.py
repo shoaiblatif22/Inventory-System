@@ -3,6 +3,7 @@ StockStore; service.py and repository.py implement them, and app.__main__ wires 
 classes together (Dependency Inversion Principle)."""
 
 from abc import ABC, abstractmethod
+from uuid import UUID
 
 from app.modules.catalogue.models import (
     NewProduct,
@@ -10,7 +11,13 @@ from app.modules.catalogue.models import (
     ProductChanges,
     ScannedProduct,
 )
-from app.modules.stock.models import MovementKind, StockMovement
+from app.modules.stock.models import (
+    MovementKind,
+    ScanResult,
+    StockMovement,
+    StockTake,
+    StockTakeScan,
+)
 
 
 class StockStore(ABC):
@@ -83,3 +90,52 @@ class ProductServiceInterface(ABC):
 
         Returns the archived product, or None when it was deleted.
         """
+
+
+class StockTakeStore(ABC):
+    """Stock takes, their counts and scans for the current shop."""
+
+    @abstractmethod
+    def has_shop(self) -> bool:
+        """Whether the transaction is scoped to a shop."""
+
+    @abstractmethod
+    def start(self) -> StockTake | UUID:
+        """Open a stock take, or return the ID of the shop's open one if there is one."""
+
+    @abstractmethod
+    def get(self, stock_take_id: UUID) -> StockTake | None:
+        """The stock take with its counts, or None if the shop has no such stock take."""
+
+    @abstractmethod
+    def cancel(self, stock_take_id: UUID) -> StockTake | None:
+        """Mark an open stock take cancelled, keeping its counts. Returns the cancelled stock
+        take, or None if it doesn't exist or isn't open."""
+
+    @abstractmethod
+    def scan(self, stock_take_id: UUID, scan_id: UUID, sku: str, units: int) -> ScanResult | None:
+        """Add units to the product's count once per scan_id, and return the scan's result.
+        A scan_id already recorded returns its original result. Returns None if the stock
+        take doesn't exist, and raises StockTakeClosedError if it is no longer open."""
+
+
+class StockTakeServiceInterface(ABC):
+    """Stock takes: counting stock by scanning. Nothing changes stock until completion."""
+
+    @abstractmethod
+    def start(self) -> StockTake:
+        """Raises ShopRequiredError without a shop, StockTakeOpenError if one is open."""
+
+    @abstractmethod
+    def get(self, stock_take_id: UUID) -> StockTake:
+        """Raises UnknownStockTakeError."""
+
+    @abstractmethod
+    def cancel(self, stock_take_id: UUID) -> StockTake:
+        """Counts are kept for reference and stock doesn't change. Raises
+        UnknownStockTakeError, or StockTakeClosedError if it is already closed."""
+
+    @abstractmethod
+    def scan(self, stock_take_id: UUID, scan: StockTakeScan) -> ScanResult:
+        """Add one scan of the barcode (its units_per_scan) to the product's count. Raises
+        UnknownBarcodeError, UnknownStockTakeError or StockTakeClosedError."""

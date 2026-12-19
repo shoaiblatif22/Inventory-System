@@ -3,11 +3,19 @@ transaction. Quantities change only through one atomic UPDATE or upsert, never b
 value into Python and writing it back, so concurrent sales can't lose an update."""
 
 from typing import override
+from uuid import UUID
 
-from sqlalchemy import Connection, text
+from sqlalchemy import Connection, RowMapping, text
 
-from app.modules.stock.interfaces import StockStore
-from app.modules.stock.models import MovementKind, StockMovement
+from app.modules.stock.interfaces import StockStore, StockTakeStore
+from app.modules.stock.models import (
+    MovementKind,
+    ScanResult,
+    StockMovement,
+    StockTake,
+    StockTakeClosedError,
+    StockTakeCount,
+)
 
 
 class StockRepository(StockStore):
@@ -68,3 +76,100 @@ class StockRepository(StockStore):
             SELECT EXISTS (SELECT 1 FROM public.stock_levels WHERE sku = :sku)
         """), {"sku": sku}).scalar_one()
         return found
+
+
+_STOCK_TAKE = "id, status, started_at, ended_at"
+
+
+class StockTakeRepository(StockTakeStore):
+    """Implements StockTakeStore on PostgreSQL. Scans lock their stock take row (FOR SHARE)
+    and cancelling updates it, so a scan can't land in a stock take as it closes."""
+
+    def __init__(self, connection: Connection) -> None:
+        self._connection = connection
+
+    def _with_counts(self, row: RowMapping) -> StockTake:
+        counts = self._connection.execute(text("""
+            SELECT sku, counted FROM public.stock_take_counts
+            WHERE stock_take_id = :id ORDER BY sku
+        """), {"id": row["id"]}).mappings()
+        return StockTake.model_validate(
+            {**row, "counts": [StockTakeCount.model_validate(dict(c)) for c in counts]},
+        )
+
+    @override
+    def has_shop(self) -> bool:
+        shop = self._connection.execute(text("SELECT public.current_organisation_id()"))
+        return shop.scalar_one() is not None
+
+    @override
+    def start(self) -> StockTake | UUID:
+        started = self._connection.execute(text(f"""
+            INSERT INTO public.stock_takes DEFAULT VALUES
+            ON CONFLICT (organisation_id) WHERE status = 'open' DO NOTHING
+            RETURNING {_STOCK_TAKE}
+        """)).mappings().one_or_none()
+        if started is not None:
+            return StockTake.model_validate(dict(started))
+        open_id: UUID = self._connection.execute(text(
+            "SELECT id FROM public.stock_takes WHERE status = 'open'"
+        )).scalar_one()
+        return open_id
+
+    @override
+    def get(self, stock_take_id: UUID) -> StockTake | None:
+        row = self._connection.execute(text(
+            f"SELECT {_STOCK_TAKE} FROM public.stock_takes WHERE id = :id"
+        ), {"id": stock_take_id}).mappings().one_or_none()
+        return None if row is None else self._with_counts(row)
+
+    @override
+    def cancel(self, stock_take_id: UUID) -> StockTake | None:
+        row = self._connection.execute(text(f"""
+            UPDATE public.stock_takes SET status = 'cancelled', ended_at = now()
+            WHERE id = :id AND status = 'open'
+            RETURNING {_STOCK_TAKE}
+        """), {"id": stock_take_id}).mappings().one_or_none()
+        return None if row is None else self._with_counts(row)
+
+    @override
+    def scan(self, stock_take_id: UUID, scan_id: UUID, sku: str, units: int) -> ScanResult | None:
+        status = self._connection.execute(text(
+            "SELECT status FROM public.stock_takes WHERE id = :id FOR SHARE"
+        ), {"id": stock_take_id}).scalar_one_or_none()
+        if status is None:
+            return None
+        params = {"take": stock_take_id, "scan": scan_id, "sku": sku, "units": units}
+        replay = self._previous_scan(params)
+        if replay is not None:
+            return replay
+        if status != "open":
+            raise StockTakeClosedError(stock_take_id)
+        counted: int = self._connection.execute(text("""
+            INSERT INTO public.stock_take_counts (stock_take_id, sku, counted)
+            VALUES (:take, :sku, :units)
+            ON CONFLICT (stock_take_id, sku) DO UPDATE SET
+                counted = stock_take_counts.counted + EXCLUDED.counted, updated_at = now()
+            RETURNING counted
+        """), params).scalar_one()
+        recorded = self._connection.execute(text("""
+            INSERT INTO public.stock_take_scans (stock_take_id, scan_id, sku, units, counted)
+            VALUES (:take, :scan, :sku, :units, :counted)
+            ON CONFLICT (stock_take_id, scan_id) DO NOTHING
+            RETURNING scan_id
+        """), {**params, "counted": counted}).scalar_one_or_none()
+        if recorded is None:
+            # The same scan_id arrived concurrently and won: undo this count, replay that one.
+            self._connection.execute(text("""
+                UPDATE public.stock_take_counts SET counted = counted - :units
+                WHERE stock_take_id = :take AND sku = :sku
+            """), params)
+            return self._previous_scan(params)
+        return ScanResult(scan_id=scan_id, sku=sku, units_added=units, counted=counted)
+
+    def _previous_scan(self, params: dict[str, object]) -> ScanResult | None:
+        row = self._connection.execute(text("""
+            SELECT scan_id, sku, units AS units_added, counted FROM public.stock_take_scans
+            WHERE stock_take_id = :take AND scan_id = :scan
+        """), params).mappings().one_or_none()
+        return None if row is None else ScanResult.model_validate(dict(row))
