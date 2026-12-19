@@ -3,7 +3,7 @@
   "build": { "dockerfile": "Dockerfile" },
   "remoteUser": "vscode",
   "features": {
-    "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {}
+    "ghcr.io/devcontainers/features/docker-outside-of-docker:1": { "moby": false }
   },
   "postCreateCommand": "python -m venv .venv && .venv/bin/pip install -e '.[dev]'",
   "containerEnv": { "VIRTUAL_ENV": "${containerWorkspaceFolder}/.venv" },
