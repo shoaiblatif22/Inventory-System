@@ -24,6 +24,10 @@ git, the PostgreSQL client and Docker access for Compose. Open the folder in VS 
 **Reopen in Container**; it installs the app with its dev tools into `.venv`, so `pytest`,
 `ruff check .`, `mypy` and `lint-imports` work straight away.
 
+After `.devcontainer/` changes, run **Dev Containers: Rebuild Container**; use **Rebuild Without
+Cache** to pull the newest base image too. To rebuild the Compose stack on the latest images, see
+[Rebuild with the latest images](docs/content/getting-started/local-stack.md#rebuild-with-the-latest-images).
+
 ## Layout
 
 - `app/`: the API, its modules (`app/modules/catalogue`, `app/modules/stock`), unit and
