@@ -11,4 +11,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
-USER vscode
+# No USER here: the container starts as root so the docker-outside-of-docker
+# entrypoint can give the docker group the host socket's GID (the image has no
+# sudo). VS Code still connects as vscode through "remoteUser".
