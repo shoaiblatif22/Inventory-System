@@ -20,7 +20,7 @@ dependencies = [
     "pydantic>=2.8,<3",
     "pydantic-settings>=2.4,<3",
     "python-multipart>=0.0.18",
-    "sqlalchemy>=2,<3",
+    "sqlalchemy[asyncio]>=2,<3",  # greenlet: the OpenTelemetry SQLAlchemy instrumentation imports sqlalchemy.ext.asyncio
     "uvicorn>=0.30",
 ]
 
