@@ -15,7 +15,11 @@ Inside `app/`:
 - `__main__.py`: API entry point (`python -m app`). Loads config and wires
   repository -> service -> controller, and mounts the `ui` pages.
 - `config.py`: settings (`CATALOGUE_DATABASE_URL`, `STOCK_DATABASE_URL`, `APP_ENV`,
-  `API_HOST`, `API_PORT`), read with `pydantic-settings`. No other module reads the environment.
+  `API_HOST`, `API_PORT`, `LOG_LEVEL`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`), read
+  with `pydantic-settings`. No other app module reads the environment (the OpenTelemetry SDK
+  still honours its own optional `OTEL_*` variables).
+- `telemetry.py`: logging, and OpenTelemetry traces, metrics and logs. See
+  [Observability](../operations/observability.md).
 - `health.py`: `/health` (liveness) and `/ready` (checks both databases; 503 if either is down).
 - `modules/<feature>/`: one package per feature, added when the feature is built.
   `controller.py` holds HTTP endpoints only, `service.py` holds business rules (no FastAPI
