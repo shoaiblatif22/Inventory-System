@@ -5,8 +5,9 @@ from functools import cache
 from typing import Annotated
 from uuid import UUID
 
+import sqlalchemy
 from fastapi import Depends, Header, HTTPException, Request
-from sqlalchemy import Connection, Engine, create_engine, text
+from sqlalchemy import Connection, Engine, text
 
 from app.config import Database, load_settings
 
@@ -28,7 +29,9 @@ _RUNTIME_LOGIN = text("""
 
 @cache
 def _runtime_engine(url: str) -> Engine:
-    return create_engine(url, isolation_level="READ COMMITTED")
+    # Looked up on the module at call time so OpenTelemetry's SQLAlchemy instrumentation,
+    # which patches sqlalchemy.create_engine, traces every engine.
+    return sqlalchemy.create_engine(url, isolation_level="READ COMMITTED")
 
 
 def _request_shop(

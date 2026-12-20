@@ -19,6 +19,7 @@ from app.modules.catalogue.service import BarcodeService, ImportService, Product
 from app.modules.stock import controller as stock_controller
 from app.modules.stock.repository import SaleRepository, StockRepository, StockTakeRepository
 from app.modules.stock.service import ProductService, SaleService, StockTakeService
+from app.telemetry import setup_telemetry
 from ui import controller as web_controller
 
 
@@ -73,7 +74,12 @@ app = create_app()
 
 def main() -> None:
     settings = load_settings()
-    uvicorn.run(app, host=settings.api_host, port=settings.api_port)
+    setup_telemetry(app, settings)
+    # log_config=None keeps uvicorn's own logs on the root logger set up above; the request
+    # log in app.telemetry replaces its access log, with trace IDs.
+    uvicorn.run(
+        app, host=settings.api_host, port=settings.api_port, log_config=None, access_log=False,
+    )
 
 
 if __name__ == "__main__":

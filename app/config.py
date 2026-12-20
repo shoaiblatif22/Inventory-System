@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     dev_organisation_id: UUID | None = None
     api_host: str = "127.0.0.1"
     api_port: int = 8000
+    log_level: str = "INFO"
+    # OpenTelemetry (see app/telemetry.py): export only when an OTLP endpoint is set.
+    otel_exporter_otlp_endpoint: str | None = None
+    otel_service_name: str = "inventory-system"
 
     def require(self, database: Database) -> str:
         url: str | None = getattr(self, database)
